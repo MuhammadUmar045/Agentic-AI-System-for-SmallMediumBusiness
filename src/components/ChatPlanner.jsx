@@ -228,12 +228,23 @@ function planTurn(text, state, derived, dispatch, role) {
     };
   }
 
+  if (/(goal|plan|grow|improve|boost|strategy|business|help|who are you)/.test(t)) {
+    return {
+      intro: "Got it. Breaking this into tasks and looping in the team.",
+      agents: ["finance", "inventory", "communication"],
+      result: `Here's the plan: Finance reviews the ${derived.pendingRecs.length} pending recommendation(s), Inventory checks the ${derived.lowStock.length} item(s) near threshold, and Communication follows up with customers on unsent drafts. I'll track all three toward your goal.`,
+      cta: { label: "Track progress in Analytics", section: "analytics" }, actions: [],
+      trail: ["Goal decomposed across 3 agents"],
+    };
+  }
+
   return {
-    intro: "Got it. Breaking this into tasks and looping in the team.",
-    agents: ["finance", "inventory", "communication"],
-    result: `Here's the plan: Finance reviews the ${derived.pendingRecs.length} pending recommendation(s), Inventory checks the ${derived.lowStock.length} item(s) near threshold, and Communication follows up with customers on unsent drafts. I'll track all three toward your goal.`,
-    cta: { label: "Track progress in Analytics", section: "analytics" }, actions: [],
-    trail: ["Goal decomposed across 3 agents"],
+    intro: null,
+    agents: [],
+    result: "I'm **Vantage Planner**, your AI COO for this business. I can only answer questions about your business operations (Finance, Inventory, Communication, HR, and Analytics). Try asking about your stock levels, cash runway, customer debits, or performance reports.",
+    cta: null,
+    actions: [],
+    trail: [],
   };
 }
 
@@ -495,12 +506,34 @@ export default function ChatPlanner({ onNavigate, ownerName, role }) {
     setInput("");
     if (getAccessToken()) {
       try {
-        const serverTurn = await agentChat(text, conversationRef.current, state);
+        const serverTurn = await agentChat(text, conversationRef.current, state, "planner");
         conversationRef.current = serverTurn.conversation_id;
+        const agents = Array.isArray(serverTurn.agents) ? serverTurn.agents.filter((a) => AGENTS[a]) : [];
+
+        const finishTurn = (targetAgent) => {
+          const actions = serverTurn.actions || [];
+          const blockedTypes = role !== "owner" ? ["APPROVE_REC", "REJECT_REC"] : [];
+          const allowed = actions.filter((a) => !blockedTypes.includes(a.type));
+          allowed.forEach((a) => dispatch(a));
+          const blocked = actions.filter((a) => blockedTypes.includes(a.type));
+          const trail = [];
+          if (allowed.length) trail.push(`Executed ${allowed.length} action(s)`);
+          if (blocked.length) trail.push(`Blocked ${blocked.length} action(s) — requires owner role`);
+          const ctaMap = { finance: "Finance", inventory: "Inventory", communication: "Communication", analytics: "Analytics" };
+          const cta = ctaMap[targetAgent] ? { label: `Open ${ctaMap[targetAgent]} workspace`, section: targetAgent } : null;
+          setMessages((m) => [...m, { id: nextId(), role: "agent", agent: targetAgent, text: serverTurn.message, cta, trail: trail.length ? trail : undefined }]);
+          setSending(false);
+        };
+
+        // Direct Planner reply (no domain routing needed for general/identity/out-of-scope questions)
+        if (agents.length === 0) {
+          finishTurn("planner");
+          return;
+        }
+
         const thinkId = nextId();
-        const agents = serverTurn.agents?.length ? serverTurn.agents : ["finance"];
         const startTime = Date.now();
-        // Initialize pipeline with all agents queued
+        // Initialize pipeline with only the relevant agents queued
         const initialStates = {};
         agents.forEach((a) => { initialStates[a] = { status: "queued", detail: [] }; });
         setMessages((m) => [...m, {
@@ -519,7 +552,6 @@ export default function ChatPlanner({ onNavigate, ownerName, role }) {
           safeTimeout(() => {
             const elapsed = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
             const detail = [AGENT_THINKING_TEXT[a] || "Done"];
-            // Add action-specific details
             const actionLabels = { APPROVE_REC: "Approved recommendation", REJECT_REC: "Rejected recommendation", PLACE_REORDER: "Placed reorder", SEND_DRAFT: "Sent draft", ADD_INVENTORY_ITEM: "Added inventory item", UPDATE_INVENTORY_STOCK: "Updated stock", DELETE_INVENTORY_ITEM: "Removed item", ADD_DRAFT: "Created draft", DELETE_DRAFT: "Deleted draft" };
             const actionAgentMap = { APPROVE_REC: "finance", REJECT_REC: "finance", PLACE_REORDER: "inventory", ADD_INVENTORY_ITEM: "inventory", UPDATE_INVENTORY_STOCK: "inventory", DELETE_INVENTORY_ITEM: "inventory", SEND_DRAFT: "communication", ADD_DRAFT: "communication", DELETE_DRAFT: "communication" };
             (serverTurn.actions || []).forEach((act) => {
@@ -528,22 +560,9 @@ export default function ChatPlanner({ onNavigate, ownerName, role }) {
             updatePipelineState(thinkId, a, { status: "done", detail, elapsed });
           }, 800 + i * 500);
         });
-        // After all agents done, dispatch actions and show final response
         const totalDelay = 800 + agents.length * 500 + 300;
         safeTimeout(() => {
-          const actions = serverTurn.actions || [];
-          const blockedTypes = role !== "owner" ? ["APPROVE_REC", "REJECT_REC"] : [];
-          const allowed = actions.filter((a) => !blockedTypes.includes(a.type));
-          allowed.forEach((a) => dispatch(a));
-          const blocked = actions.filter((a) => blockedTypes.includes(a.type));
-          const trail = [];
-          if (allowed.length) trail.push(`Executed ${allowed.length} action(s)`);
-          if (blocked.length) trail.push(`Blocked ${blocked.length} action(s) — requires owner role`);
-          const lastAgent = agents[agents.length - 1];
-          const ctaMap = { finance: "Finance", inventory: "Inventory", communication: "Communication", analytics: "Analytics" };
-          const cta = ctaMap[lastAgent] ? { label: `Open ${ctaMap[lastAgent]} workspace`, section: lastAgent } : null;
-          setMessages((m) => [...m, { id: nextId(), role: "agent", agent: lastAgent, text: serverTurn.message, cta, trail: trail.length ? trail : undefined }]);
-          setSending(false);
+          finishTurn(agents[agents.length - 1]);
         }, totalDelay);
         return;
       } catch (error) {
@@ -562,6 +581,13 @@ export default function ChatPlanner({ onNavigate, ownerName, role }) {
       }
     }
     const plan = planTurn(text, state, derived, dispatch, role);
+    if (!plan.agents || plan.agents.length === 0) {
+      safeTimeout(() => {
+        setMessages((m) => [...m, { id: nextId(), role: "agent", agent: "planner", text: plan.result, cta: plan.cta }]);
+        setSending(false);
+      }, 250);
+      return;
+    }
     const thinkId = nextId();
     const startTime = Date.now();
     // Initialize pipeline

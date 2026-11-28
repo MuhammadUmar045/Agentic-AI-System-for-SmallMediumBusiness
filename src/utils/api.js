@@ -81,9 +81,9 @@ export const saveWorkspace = (state) => request("/workspace", {
   body: JSON.stringify({ state }),
 });
 
-export const agentChat = (message, conversationId, workspaceState) => request("/agent/chat", {
+export const agentChat = (message, conversationId, workspaceState, agentRole = "planner") => request("/agent/chat", {
   method: "POST",
-  body: JSON.stringify({ message, conversation_id: conversationId, workspace_state: workspaceState }),
+  body: JSON.stringify({ message, conversation_id: conversationId, workspace_state: workspaceState, agent_role: agentRole }),
 });
 export const agentMapCsv = (targetSchema, csvText) => request("/agent/map-csv", {
   method: "POST",

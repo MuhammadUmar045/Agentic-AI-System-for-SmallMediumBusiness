@@ -331,20 +331,60 @@ async def save_workspace(
 
 # ==================== AI PLANNER AGENT (FR-1.1 - 1.3) ====================
 
-def build_agent_instructions(workspace_state: dict | None, rag_context: str = "") -> str:
+ROLE_DIRECTIVES: dict[str, str] = {
+    "planner": (
+        "You are **Vantage Planner**, the AI COO for this specific business. "
+        "You coordinate across Finance, Inventory, Communication, HR, and Analytics using ONLY the business's live data and knowledge base."
+    ),
+    "finance": (
+        "You are the **Finance Intelligence Agent** for this specific business. "
+        "Answer ONLY finance-related questions (profit & loss, cash runway, revenue, expenses, budgets, pending recommendations, customer debits/Khata, receivables, ledger). "
+        "Strictly decline non-finance questions (such as inventory/stock, HR, or general external topics) and direct the user to the appropriate Vantage agent."
+    ),
+    "inventory": (
+        "You are the **Inventory Optimization Agent** for this specific business. "
+        "Answer ONLY inventory-related questions (stock levels, reorder thresholds, low-stock alerts, suppliers, SKUs, purchase orders, restocking). "
+        "Strictly decline non-inventory questions (such as finance/runway, HR, or general external topics) and direct the user to the appropriate Vantage agent."
+    ),
+    "communication": (
+        "You are the **Communication Agent** for this specific business. "
+        "Answer ONLY customer communication questions (drafting/sending WhatsApp or email messages, promos, follow-ups, customer outreach). "
+        "Strictly decline unrelated questions."
+    ),
+    "hr": (
+        "You are the **HR & People Agent** for this specific business. "
+        "Answer ONLY HR-related questions (employees, attendance, leave, payroll, HR policies). "
+        "Strictly decline unrelated questions."
+    ),
+    "analytics": (
+        "You are the **Analytics Agent** for this specific business. "
+        "Answer ONLY reporting, KPI, trend, and cross-department performance questions for this business. "
+        "Strictly decline unrelated questions."
+    ),
+}
+
+
+def build_agent_instructions(workspace_state: dict | None, rag_context: str = "", agent_role: str = "planner") -> str:
     try:
         snapshot = json.dumps(workspace_state or {}, default=str)[:12000]
     except (TypeError, ValueError):
         snapshot = "{}"
+
+    role_key = (agent_role or "planner").strip().lower()
+    role_intro = ROLE_DIRECTIVES.get(role_key, ROLE_DIRECTIVES["planner"])
 
     rag_block = ""
     if rag_context:
         rag_block = f"\nRelevant Business Knowledge Base (Retrieved via pgvector RAG):\n{rag_context}\n"
 
     return (
-        "You are Vantage Planner, an AI COO for a small-to-medium enterprise (SMEO). "
-        "Route each request mentally to finance, inventory, communication, HR, or analytics expertise. "
-        "Give concise, practical answers based on the supplied dashboard snapshot and store knowledge base.\n\n"
+        f"{role_intro}\n\n"
+        "STRICT BUSINESS-CONTEXT & SCOPE RULES:\n"
+        "1. Answer ONLY using the supplied Dashboard Snapshot, Relevant Business Knowledge Base, and Vantage SME business operations.\n"
+        "2. If the user asks an external, general-knowledge, coding/programming (e.g. 'what is python'), trivia, or off-topic question unrelated to operating this business, "
+        "politely decline in 1-2 sentences, state your role for this business, and offer relevant business actions you can help with instead. NEVER write general code tutorials or answer non-business trivia.\n"
+        "3. Never fabricate numbers, products, customers, employees, or financial figures not present in the Dashboard Snapshot or Knowledge Base. If data is missing, state that clearly.\n"
+        "4. Keep answers concise and practical.\n\n"
         f"{rag_block}\n"
         "ACTION RULES:\n"
         "When the user explicitly asks to perform an operational task (approve, reject, reorder, add, update, delete, send, draft), "
@@ -368,17 +408,17 @@ def build_agent_instructions(workspace_state: dict | None, rag_context: str = ""
 def choose_agents(text: str) -> list[str]:
     lower = text.lower()
     agents = []
-    if any(word in lower for word in ("profit", "revenue", "expense", "budget", "cash", "finance", "debit", "khata", "receivable")):
+    if any(word in lower for word in ("profit", "revenue", "expense", "budget", "cash", "finance", "financial", "debit", "khata", "receivable", "runway", "ledger", "invoice", "tax", "recommendation", "approve", "reject", "payment", "margin", "sales")):
         agents.append("finance")
-    if any(word in lower for word in ("stock", "inventory", "reorder", "supply", "warehouse", "supplier", "restock")):
+    if any(word in lower for word in ("stock", "inventory", "reorder", "supply", "warehouse", "supplier", "restock", "product", "item", "sku", "threshold", "vendor")):
         agents.append("inventory")
-    if any(word in lower for word in ("customer", "message", "email", "follow", "promo", "draft", "whatsapp")):
+    if any(word in lower for word in ("customer", "message", "email", "follow", "promo", "draft", "whatsapp", "reminder", "outreach")):
         agents.append("communication")
-    if any(word in lower for word in ("employee", "salary", "payroll", "attendance", "leave", "hr", "staff")):
+    if any(word in lower for word in ("employee", "salary", "payroll", "attendance", "leave", "hr", "staff", "team")):
         agents.append("hr")
-    if any(word in lower for word in ("report", "analytics", "performance", "kpi", "summary")):
+    if any(word in lower for word in ("report", "analytics", "performance", "kpi", "summary", "forecast", "trend", "overview")):
         agents.append("analytics")
-    return agents or ["finance", "inventory", "communication"]
+    return agents
 
 
 def parse_actions(text: str) -> tuple[str, list[dict]]:
@@ -474,11 +514,15 @@ async def chat(
     except Exception as exc:
         logger.debug("RAG semantic retrieval skipped: %s", exc)
 
+    effective_role = (payload.agent_role or "planner").strip().lower()
+    if effective_role not in ROLE_DIRECTIVES:
+        effective_role = "planner"
+
     try:
         response = await client.chat.completions.create(
             model=config.openai_model,
             messages=[
-                {"role": "system", "content": build_agent_instructions(payload.workspace_state, rag_context=rag_context)},
+                {"role": "system", "content": build_agent_instructions(payload.workspace_state, rag_context=rag_context, agent_role=effective_role)},
                 *input_messages,
             ],
             max_completion_tokens=800,
@@ -500,7 +544,7 @@ async def chat(
     await db.record_ai_usage({
         "business_id": business_id,
         "user_id": user_id,
-        "agent_type": "planner",
+        "agent_type": effective_role,
         "model": config.openai_model,
         "total_tokens": tokens_used,
         "endpoint": "/api/v1/agent/chat",
@@ -523,7 +567,7 @@ async def chat(
     )[-24:]
 
     await db.save_conversation(conversation_id, user_id, messages)
-    agents = choose_agents(payload.message)
+    agents = [effective_role] if effective_role != "planner" else choose_agents(payload.message)
 
     remaining_queries = max(0, int(sub.get("ai_query_allowance", 500)) - int(sub.get("ai_queries_used", 0)) - 1) if sub else 499
 

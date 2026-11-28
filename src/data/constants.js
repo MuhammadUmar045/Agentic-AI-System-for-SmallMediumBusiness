@@ -34,9 +34,11 @@ export const C = {
 };
 
 export const AGENTS = {
+  planner: { label: "Vantage Planner", icon: Sparkles, color: C.navy, soft: "#E7EAF3" },
   finance: { label: "Finance Agent", icon: DollarSign, color: C.teal, soft: C.tealSoft },
   inventory: { label: "Inventory Agent", icon: Package, color: C.amberDeep, soft: C.amberSoft },
   communication: { label: "Communication Agent", icon: MessageSquare, color: C.navy, soft: "#E7EAF3" },
+  hr: { label: "HR Agent", icon: Users, color: C.navySoft, soft: "#E7EAF3" },
   analytics: { label: "Analytics Agent", icon: BarChart3, color: C.coral, soft: C.coralSoft },
 };
 

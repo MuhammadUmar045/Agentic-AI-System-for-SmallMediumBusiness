@@ -148,8 +148,7 @@ export default function DomainAgentDrawer({
 
     if (getAccessToken()) {
       try {
-        const prefix = isFinance ? "[Finance Specialist Agent]" : "[Inventory Specialist Agent]";
-        const res = await agentChat(`${prefix} ${text}`, convRef.current, state);
+        const res = await agentChat(text, convRef.current, state, domain);
         convRef.current = res.conversation_id;
         (res.actions || []).forEach((a) => executeAction(a));
         setMessages([
