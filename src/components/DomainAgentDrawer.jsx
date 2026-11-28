@@ -7,6 +7,7 @@ import {
 import { C, AGENTS } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
 import { invStatus } from "../utils/helpers.js";
+import { agentChat, getAccessToken } from "../utils/api.js";
 import { Btn, Badge, Card } from "./Primitives.jsx";
 
 function formatInline(line) {
@@ -133,7 +134,9 @@ export default function DomainAgentDrawer({
 
   const suggestions = isFinance ? financeSuggestions : inventorySuggestions;
 
-  const handleUserSend = (rawText, currentMessages = messages) => {
+  const convRef = useRef(null);
+
+  const handleUserSend = async (rawText, currentMessages = messages) => {
     const text = (rawText ?? input).trim();
     if (!text || thinking) return;
 
@@ -142,6 +145,37 @@ export default function DomainAgentDrawer({
     setMessages(nextMsgs);
     setInput("");
     setThinking(true);
+
+    if (getAccessToken()) {
+      try {
+        const prefix = isFinance ? "[Finance Specialist Agent]" : "[Inventory Specialist Agent]";
+        const res = await agentChat(`${prefix} ${text}`, convRef.current, state);
+        convRef.current = res.conversation_id;
+        (res.actions || []).forEach((a) => executeAction(a));
+        setMessages([
+          ...nextMsgs,
+          {
+            id: Date.now() + 1,
+            role: "agent",
+            text: res.message,
+            trail: res.actions?.length ? [`Executed ${res.actions.length} action(s)`] : [`Answered by ${isFinance ? "Finance" : "Inventory"} AI Agent`],
+          },
+        ]);
+      } catch (err) {
+        setMessages([
+          ...nextMsgs,
+          {
+            id: Date.now() + 1,
+            role: "agent",
+            text: `⚠️ AI Agent API error: ${err?.message || "Could not reach the AI service."}`,
+            trail: ["API request failed — check backend OPENAI_API_KEY / server status"],
+          },
+        ]);
+      } finally {
+        setThinking(false);
+      }
+      return;
+    }
 
     setTimeout(() => {
       const response = processDomainTurn(text, domain, state, derived, dispatch, showToast);

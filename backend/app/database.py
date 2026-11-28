@@ -211,7 +211,18 @@ class SupabaseAdapter:
         return res[0] if res and isinstance(res, list) else None
 
     async def record_ai_usage(self, usage_data: dict[str, Any]) -> None:
-        await self._post("ai_usage_logs", usage_data)
+        log_payload = {
+            "business_id": usage_data["business_id"],
+            "user_id": usage_data.get("user_id"),
+            "module": usage_data.get("module") or usage_data.get("agent_type") or "planner",
+            "prompt_tokens": int(usage_data.get("prompt_tokens") or 0),
+            "completion_tokens": int(usage_data.get("completion_tokens") or usage_data.get("total_tokens") or 0),
+            "cost": float(usage_data.get("cost") or 0.0),
+        }
+        try:
+            await self._post("ai_usage_logs", log_payload)
+        except Exception as exc:
+            logger.warning("Skipping ai_usage_logs insert due to error: %s", exc)
         sub = await self.get_subscription(usage_data["business_id"])
         if sub:
             used = sub.get("ai_queries_used", 0) + 1

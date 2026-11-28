@@ -409,7 +409,7 @@ async def generate_executive_report(
                 resp = await client.chat.completions.create(
                     model=config.openai_model,
                     messages=[{"role": "user", "content": prompt}],
-                    max_tokens=300,
+                    max_completion_tokens=300,
                     temperature=0.3,
                 )
                 narrative = resp.choices[0].message.content.strip()

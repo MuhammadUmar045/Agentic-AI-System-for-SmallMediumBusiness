@@ -1090,7 +1090,7 @@ async def ask_hr_assistant(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=500,
+            max_completion_tokens=500,
             temperature=0.2,
         )
         answer = response.choices[0].message.content.strip()

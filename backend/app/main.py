@@ -481,13 +481,13 @@ async def chat(
                 {"role": "system", "content": build_agent_instructions(payload.workspace_state, rag_context=rag_context)},
                 *input_messages,
             ],
-            max_tokens=800,
+            max_completion_tokens=800,
             temperature=0.3,
         )
         raw_answer = response.choices[0].message.content.strip()
         tokens_used = response.usage.total_tokens if response.usage else 120
     except AuthenticationError as error:
-        raise HTTPException(status_code=401, detail="OpenAI API key is invalid or expired.") from error
+        raise HTTPException(status_code=503, detail="OpenAI API key on the server is invalid or expired.") from error
     except RateLimitError as error:
         raise HTTPException(status_code=429, detail="AI rate limit reached. Please try again shortly.") from error
     except BadRequestError as error:

@@ -547,10 +547,18 @@ export default function ChatPlanner({ onNavigate, ownerName, role }) {
         }, totalDelay);
         return;
       } catch (error) {
-        if (error.status === 401) {
-          // Token expired — will fall through to local planner
-        }
-        // Fall through to local planner on any API error
+        const msg = error?.status === 401
+          ? "Your session expired. Please sign in again to use the AI Planner."
+          : `AI Planner API error: ${error?.message || "Could not reach the AI service."}`;
+        setMessages((m) => [...m, {
+          id: nextId(),
+          role: "agent",
+          agent: "finance",
+          text: `⚠️ ${msg}`,
+          trail: ["API request failed — check backend OPENAI_API_KEY / server status"],
+        }]);
+        setSending(false);
+        return;
       }
     }
     const plan = planTurn(text, state, derived, dispatch, role);
