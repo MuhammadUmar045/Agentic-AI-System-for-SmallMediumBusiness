@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   Sparkles, DollarSign, Package, X, Send, ArrowUpRight, Copy, Check,
   Info, MessageCircle, Mail, Phone, Truck, CheckCircle2, AlertTriangle,
@@ -101,8 +102,8 @@ export default function DomainAgentDrawer({
       if (!initializedRef.current || messages.length === 0) {
         initializedRef.current = true;
         const welcomeText = isFinance
-          ? `Hello! I am your dedicated **Finance Intelligence Agent**.\n\nI specialize strictly in your business finances: profit & loss, 90-day forecasts, cash runway, pending budget calls, and **customer debits (Khata)** with WhatsApp and email reminders.\n\n*(Note: I strictly decline non-finance questions — for stock and reorders, please use the Inventory Agent.)*`
-          : `Hello! I am your dedicated **Inventory Optimization Agent**.\n\nI monitor your live stock against AI reorder thresholds, track suppliers, and can automatically write restock purchase orders and email or WhatsApp suppliers directly.\n\n*(Note: I strictly decline non-inventory questions — for finance and runway, please use the Finance Agent.)*`;
+          ? `Hello! I am your dedicated **Finance Intelligence Agent**.\n\nI specialize strictly in your business finances: profit & loss, 90-day forecasts, cash runway, pending budget calls, and **customer debits (Khata)** with WhatsApp and email reminders.\n\nNote: I strictly decline non-finance questions — for stock and reorders, please use the Inventory Agent.`
+          : `Hello! I am your dedicated **Inventory Optimization Agent**.\n\nI monitor your live stock against AI reorder thresholds, track suppliers, and can automatically write restock purchase orders and email or WhatsApp suppliers directly.\n\nNote: I strictly decline non-inventory questions — for finance and runway, please use the Finance Agent.`;
 
         const initMsgs = [{ id: 1, role: "agent", text: welcomeText }];
         setMessages(initMsgs);
@@ -118,16 +119,26 @@ export default function DomainAgentDrawer({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, thinking]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") onClose?.(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const sampleCustomer = (state.customers || []).find((c) => (c.debit || 0) > 0)?.name || state.customers?.[0]?.name;
+  const sampleItem = (state.inventory || []).find((i) => invStatus(i) !== "ok")?.name || state.inventory?.[0]?.name;
+
   const financeSuggestions = [
     "What is our net profit and cash runway?",
     "Show customer debits and receivables",
     "Review pending recommendations",
-    "Send WhatsApp debit reminder to Ahmed Traders",
+    sampleCustomer ? `Send WhatsApp debit reminder to ${sampleCustomer}` : "Summarize our financial health",
   ];
 
   const inventorySuggestions = [
     "Which items are below reorder threshold?",
-    "Reorder Cooking Oil 1L from supplier",
+    sampleItem ? `Reorder ${sampleItem} from supplier` : "Check stock levels and reorder needs",
     "Show all suppliers and contacts",
     "Reorder all low stock items now",
   ];
@@ -204,15 +215,21 @@ export default function DomainAgentDrawer({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={agentName}
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(19, 26, 44, 0.45)",
-        zIndex: 500,
+        background: "rgba(19, 26, 44, 0.52)",
+        backdropFilter: "blur(3px)",
+        zIndex: 1200,
         display: "flex",
-        justifyContent: "flex-end",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 20,
       }}
       onClick={onClose}
     >
@@ -220,17 +237,19 @@ export default function DomainAgentDrawer({
         className="anim-in"
         style={{
           width: "100%",
-          maxWidth: 540,
+          maxWidth: 680,
           background: "#FFFFFF",
-          height: "100%",
+          height: "min(84vh, 720px)",
+          borderRadius: 16,
           display: "flex",
           flexDirection: "column",
-          boxShadow: "-8px 0 35px rgba(19, 26, 44, 0.2)",
-          borderLeft: `1px solid ${C.line}`,
+          overflow: "hidden",
+          boxShadow: "0 24px 60px rgba(19, 26, 44, 0.28)",
+          border: `1px solid ${C.line}`,
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Drawer Header */}
+        {/* Dialog Header */}
         <div
           style={{
             padding: "16px 20px",
@@ -239,6 +258,7 @@ export default function DomainAgentDrawer({
             alignItems: "center",
             justifyContent: "space-between",
             background: "#FAFAFD",
+            flexShrink: 0,
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -256,7 +276,7 @@ export default function DomainAgentDrawer({
               <AgentIcon size={18} color={agentColor} />
             </div>
             <div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span style={{ fontWeight: 700, fontSize: 15, color: C.navy }}>{agentName}</span>
                 <span
                   style={{
@@ -282,30 +302,35 @@ export default function DomainAgentDrawer({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close dialog"
             className="vantage-focus"
             style={{
-              background: "none",
-              border: "none",
+              background: "#F1F3F8",
+              border: `1px solid ${C.line}`,
               cursor: "pointer",
-              color: C.inkFaint,
-              padding: 6,
+              color: C.inkSoft,
+              padding: 7,
               borderRadius: 8,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
             }}
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
         {/* Quick Suggestion Chips */}
         <div
           style={{
-            padding: "10px 16px",
+            padding: "10px 18px",
             background: "#F6F7FB",
             borderBottom: `1px solid ${C.line}`,
             display: "flex",
+            flexWrap: "wrap",
             gap: 6,
-            overflowX: "auto",
-            whiteSpace: "nowrap",
+            flexShrink: 0,
           }}
         >
           {suggestions.map((s, idx) => (
@@ -589,7 +614,8 @@ export default function DomainAgentDrawer({
           </form>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
