@@ -98,20 +98,33 @@ async def create_employee(
     if payload.create_login:
         existing_user = await db.get_user_by_email(payload.email.lower())
         if existing_user:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user login with this email already exists.")
-        login_pwd = payload.login_password or "Welcome123!"
-        new_user = {
-            "business_id": business_id,
-            "full_name": payload.full_name,
-            "email": payload.email.lower(),
-            "phone_number": payload.phone,
-            "password_hash": hash_password(login_pwd),
-            "role": payload.role,
-            "status": "active",
-            "owner_id": token_payload.get("sub"),
-        }
-        created_user = await db.create_user(new_user, auth_password=login_pwd)
-        user_id_created = created_user["id"]
+            if str(existing_user.get("business_id") or "") == str(business_id):
+                linked_emp = await db.get_employee_by_user_id(existing_user["id"], business_id)
+                if linked_emp:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="An employee with this email already exists in your business.",
+                    )
+                user_id_created = existing_user["id"]
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This email is already used by another account. Use a different email or uncheck 'Create App Login Credentials'.",
+                )
+        else:
+            login_pwd = payload.login_password or "Welcome123!"
+            new_user = {
+                "business_id": business_id,
+                "full_name": payload.full_name,
+                "email": payload.email.lower(),
+                "phone_number": payload.phone,
+                "password_hash": hash_password(login_pwd),
+                "role": payload.role,
+                "status": "active",
+                "owner_id": token_payload.get("sub"),
+            }
+            created_user = await db.create_user(new_user, auth_password=login_pwd)
+            user_id_created = created_user["id"]
 
     emp_doc = {
         "id": str(uuid.uuid4()),

@@ -496,13 +496,16 @@ class SupabaseAdapter:
             "business_id": business_id,
             "user_id": user_id,
             "action": action,
-            "entity_type": entity_type,
-            "entity_id": str(entity_id),
+            "target_type": entity_type,
+            "target_id": str(entity_id),
             "channel": channel,
             "details": details or {},
             "created_at": datetime.now(UTC).isoformat(),
         }
-        await self._post("audit_logs", log_entry)
+        try:
+            await self._post("audit_logs", log_entry)
+        except Exception as exc:
+            logger.warning("Skipping audit_logs insert due to error: %s", exc)
         return log_entry
 
     async def get_audit_logs(self, business_id: str, limit: int = 100) -> list[dict[str, Any]]:

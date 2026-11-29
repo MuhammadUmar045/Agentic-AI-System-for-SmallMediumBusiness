@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Users, Plus, Search, ShieldCheck, Mail, Phone, Lock, Eye, EyeOff } from "lucide-react";
 import { C } from "../../data/constants.js";
 import { Card, Btn, Badge } from "../Primitives.jsx";
@@ -10,6 +11,8 @@ export default function EmployeesView({ showToast, role }) {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
 
   // Form State
   const [form, setForm] = useState({
@@ -44,17 +47,23 @@ export default function EmployeesView({ showToast, role }) {
 
   const handleCreate = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setFormError("");
     if (!form.full_name || !form.email) {
-      showToast("Name and email are required");
+      const msg = "Name and email are required";
+      setFormError(msg);
+      showToast(msg);
       return;
     }
     try {
+      setSubmitting(true);
       await hrCreateEmployee({
         ...form,
         base_salary: Number(form.base_salary) || 0,
       });
       showToast(`Employee "${form.full_name}" created successfully.`);
       setShowModal(false);
+      setFormError("");
       setForm({
         full_name: "",
         email: "",
@@ -67,7 +76,11 @@ export default function EmployeesView({ showToast, role }) {
       });
       fetchEmployees();
     } catch (err) {
-      showToast(err.message || "Failed to create employee");
+      const msg = err.message || "Failed to create employee";
+      setFormError(msg);
+      showToast(msg);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -174,10 +187,15 @@ export default function EmployeesView({ showToast, role }) {
       </Card>
 
       {/* Add Employee Modal */}
-      {showModal && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-          <div style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 500, padding: 24, boxShadow: "0 20px 40px rgba(0,0,0,0.2)" }}>
+      {showModal && createPortal(
+        <div style={{ position: "fixed", inset: 0, background: "rgba(19, 26, 44, 0.52)", backdropFilter: "blur(3px)", zIndex: 1200, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={() => !submitting && setShowModal(false)}>
+          <div style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 500, padding: 24, boxShadow: "0 20px 40px rgba(0,0,0,0.22)" }} onClick={(e) => e.stopPropagation()}>
             <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 14, color: C.navy }}>Add New Employee</div>
+            {formError && (
+              <div style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 8, background: C.coralSoft, color: C.coral, fontSize: 13, fontWeight: 600 }}>
+                {formError}
+              </div>
+            )}
             <form onSubmit={handleCreate} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: C.inkFaint }}>Full Name *</label>
@@ -260,12 +278,13 @@ export default function EmployeesView({ showToast, role }) {
               </div>
 
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
-                <Btn variant="ghost" onClick={() => setShowModal(false)}>Cancel</Btn>
-                <Btn variant="primary" type="submit">Create Record</Btn>
+                <Btn variant="ghost" onClick={() => { setFormError(""); setShowModal(false); }} disabled={submitting}>Cancel</Btn>
+                <Btn variant="primary" type="submit" disabled={submitting}>{submitting ? "Creating..." : "Create Record"}</Btn>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </ViewWrap>
   );
