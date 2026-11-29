@@ -570,15 +570,25 @@ async def generate_payroll_run(
     employees = await db.get_employees(business_id)
     active_emps = [e for e in employees if e.get("employment_status") == "active"]
 
-    run_doc = {
-        "id": str(uuid.uuid4()),
-        "business_id": business_id,
-        "payroll_month": month,
-        "status": "draft",
-        "total_net_salary": 0.0,
-    }
-    run = await db.create_payroll_run(run_doc)
-    run_id = str(run["id"])
+    existing_runs = await db.get_payroll_runs(business_id)
+    existing_for_month = next((r for r in existing_runs if r.get("payroll_month") == month), None)
+    if existing_for_month:
+        if existing_for_month.get("status") == "finalised":
+            raise HTTPException(status_code=409, detail=f"Payroll for {month} is already finalised.")
+        run = existing_for_month
+        run_id = str(run["id"])
+        if hasattr(db, "delete_payslips_for_run"):
+            await db.delete_payslips_for_run(run_id)
+    else:
+        run_doc = {
+            "id": str(uuid.uuid4()),
+            "business_id": business_id,
+            "payroll_month": month,
+            "status": "draft",
+            "total_net_salary": 0.0,
+        }
+        run = await db.create_payroll_run(run_doc)
+        run_id = str(run["id"])
 
     # Calculate payslip per employee
     payslips_created = []
@@ -602,7 +612,10 @@ async def generate_payroll_run(
 
         # Check attendance completeness
         # If any attendance row has status 'incomplete', mark payslip incomplete
-        att_rows = await db.get_attendance(business_id, from_date=f"{month}-01", to_date=f"{month}-31", employee_id=emp_id)
+        import calendar
+        yr, mo = map(int, month.split("-"))
+        last_day = calendar.monthrange(yr, mo)[1]
+        att_rows = await db.get_attendance(business_id, from_date=f"{month}-01", to_date=f"{month}-{last_day:02d}", employee_id=emp_id)
         has_incomplete_day = any(r.get("status") == "incomplete" for r in att_rows)
 
         calc = calculate_payroll_for_employee(
@@ -617,6 +630,8 @@ async def generate_payroll_run(
             any_incomplete = True
 
         slip_doc = {
+            "id": str(uuid.uuid4()),
+            "business_id": business_id,
             "payroll_run_id": run_id,
             "employee_id": emp_id,
             "base_salary": calc["base_salary"],

@@ -112,7 +112,7 @@ export default function TeamView({ showToast, role, profile }) {
 
   return (
     <ViewWrap
-      title="Team & Role Access Control (FR-P.3, SEC-4)"
+      title="Team & Role Access Control"
       subtitle="Manage logins and assign one of the 5 system roles: Owner, Manager, HR Officer, Cashier, and Staff Member."
       action={
         isOwner && (
@@ -314,7 +314,7 @@ export default function TeamView({ showToast, role, profile }) {
       {/* 5-Role Permissions Matrix */}
       <Card style={{ padding: 22 }}>
         <h3 style={{ fontSize: 15, fontWeight: 700, margin: "0 0 4px", color: C.ink }}>
-          5-Role Permissions Matrix (SEC-4)
+          5-Role Permissions Matrix
         </h3>
         <p style={{ fontSize: 12.5, color: C.inkSoft, margin: "0 0 16px" }}>
           Granular capability matrix enforced at the FastAPI dependency layer, Supabase RLS, and React frontend navigation:
@@ -341,7 +341,7 @@ export default function TeamView({ showToast, role, profile }) {
                 { name: "Draft Payroll Runs", owner: true, manager: true, hr: true, cashier: false, staff: false },
                 { name: "Approve & Finalise Payroll (HITL Gate)", owner: true, manager: true, hr: false, cashier: false, staff: false },
                 { name: "Self-Service Clock & Payslip Download", owner: true, manager: true, hr: true, cashier: true, staff: true },
-                { name: "HR Policy Assistant (pgvector RAG)", owner: true, manager: true, hr: true, cashier: true, staff: true },
+                { name: "HR Policy Assistant", owner: true, manager: true, hr: true, cashier: true, staff: true },
                 { name: "Manage Roles & User Status", owner: true, manager: false, hr: false, cashier: false, staff: false },
                 { name: "Subscription Billing & Upgrade", owner: true, manager: false, hr: false, cashier: false, staff: false },
               ].map((row, idx) => (

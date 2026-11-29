@@ -303,34 +303,74 @@ class SupabaseAdapter:
         return res[0] if res and isinstance(res, list) else None
 
     # Payroll Runs & Payslips
+    @staticmethod
+    def _normalize_payroll_run(row: dict[str, Any]) -> dict[str, Any]:
+        if not row:
+            return row
+        if "total_net_salary" not in row and "total_net" in row:
+            return {**row, "total_net_salary": float(row.get("total_net") or 0.0)}
+        return row
+
     async def get_payroll_runs(self, business_id: str) -> list[dict[str, Any]]:
-        return await self._get("payroll_runs", {"business_id": f"eq.{business_id}", "select": "*", "order": "payroll_month.desc"})
+        rows = await self._get("payroll_runs", {"business_id": f"eq.{business_id}", "select": "*", "order": "payroll_month.desc"})
+        return [self._normalize_payroll_run(r) for r in rows]
 
     async def get_payroll_run_by_id(self, run_id: str, business_id: str) -> dict[str, Any] | None:
         rows = await self._get("payroll_runs", {"id": f"eq.{run_id}", "business_id": f"eq.{business_id}", "select": "*"})
-        return rows[0] if rows else None
+        return self._normalize_payroll_run(rows[0]) if rows else None
 
     async def create_payroll_run(self, data: dict[str, Any]) -> dict[str, Any]:
         res = await self._post("payroll_runs", data)
-        return res[0] if res and isinstance(res, list) else data
+        row = res[0] if res and isinstance(res, list) else data
+        return self._normalize_payroll_run(row)
 
     async def update_payroll_run(self, run_id: str, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
-        res = await self._patch("payroll_runs", {"id": f"eq.{run_id}", "business_id": f"eq.{business_id}"}, updates)
-        return res[0] if res and isinstance(res, list) else None
+        assert self.client is not None
+        headers = {**self.headers, "Prefer": "return=representation"}
+        params = {"id": f"eq.{run_id}", "business_id": f"eq.{business_id}"}
+        resp = await self.client.patch("/payroll_runs", params=params, json=updates, headers=headers)
+        if resp.status_code in (200, 204):
+            rows = resp.json() if resp.status_code == 200 else []
+            return self._normalize_payroll_run(rows[0]) if isinstance(rows, list) and rows else updates
+        if resp.status_code == 400 and "PGRST204" in resp.text and "total_net_salary" in updates:
+            mapped = {k: v for k, v in updates.items() if k != "total_net_salary"}
+            mapped["total_net"] = updates["total_net_salary"]
+            res = await self._patch("payroll_runs", params, mapped)
+            return self._normalize_payroll_run(res[0]) if res and isinstance(res, list) else mapped
+        logger.error("Supabase PATCH /payroll_runs error: %s %s", resp.status_code, resp.text)
+        return None
+
+    @staticmethod
+    def _normalize_payslip(row: dict[str, Any]) -> dict[str, Any]:
+        if not row:
+            return row
+        if "leave_deduction" not in row and "leave_deductions" in row:
+            return {**row, "leave_deduction": float(row.get("leave_deductions") or 0.0)}
+        return row
 
     async def get_payslips_for_run(self, run_id: str) -> list[dict[str, Any]]:
-        return await self._get("payslips", {"payroll_run_id": f"eq.{run_id}", "select": "*"})
+        rows = await self._get("payslips", {"payroll_run_id": f"eq.{run_id}", "select": "*"})
+        return [self._normalize_payslip(r) for r in rows]
 
     async def get_payslips_for_employee(self, employee_id: str) -> list[dict[str, Any]]:
-        return await self._get("payslips", {"employee_id": f"eq.{employee_id}", "select": "*"})
+        rows = await self._get("payslips", {"employee_id": f"eq.{employee_id}", "select": "*"})
+        return [self._normalize_payslip(r) for r in rows]
 
     async def get_payslip_by_id(self, payslip_id: str) -> dict[str, Any] | None:
         rows = await self._get("payslips", {"id": f"eq.{payslip_id}", "select": "*"})
-        return rows[0] if rows else None
+        return self._normalize_payslip(rows[0]) if rows else None
 
     async def create_payslip(self, data: dict[str, Any]) -> dict[str, Any]:
-        res = await self._post("payslips", data)
-        return res[0] if res and isinstance(res, list) else data
+        payload = {**data}
+        if "leave_deduction" in payload and "leave_deductions" not in payload:
+            payload["leave_deductions"] = payload["leave_deduction"]
+        res = await self._post("payslips", payload)
+        row = res[0] if res and isinstance(res, list) else payload
+        return self._normalize_payslip(row)
+
+    async def delete_payslips_for_run(self, run_id: str) -> None:
+        assert self.client is not None
+        await self.client.delete("/payslips", params={"payroll_run_id": f"eq.{run_id}"})
 
     async def update_payslip(self, payslip_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         res = await self._patch("payslips", {"id": f"eq.{payslip_id}"}, updates)
@@ -382,20 +422,40 @@ class SupabaseAdapter:
     # Ledger & Accounting
     @staticmethod
     def _normalize_ledger_row(row: dict[str, Any]) -> dict[str, Any]:
+        import re
+        desc = str(row.get("description") or "")
+        voided_reason = row.get("voided_reason")
+        is_voided = bool(row.get("is_voided", False)) or row.get("reference_type") == "voided"
+        m_void = re.match(r"^\[VOIDED:\s*([^\]]+)\]\s*(.*)$", desc)
+        if m_void:
+            is_voided = True
+            if not voided_reason:
+                voided_reason = m_void.group(1).strip()
+            desc = m_void.group(2).strip()
+        contact_name = row.get("contact_name")
+        m_party = re.search(r"\s*\[Party:\s*([^\]]+)\]$", desc)
+        if m_party:
+            if not contact_name:
+                contact_name = m_party.group(1).strip()
+            desc = desc[:m_party.start()].strip()
+
         if "entry_date" in row and "amount" in row and "entry_type" in row:
-            return row
+            return {**row, "description": desc, "contact_name": contact_name, "is_voided": is_voided, "voided_reason": voided_reason}
         debit = float(row.get("debit") or 0.0)
         credit = float(row.get("credit") or 0.0)
         entry_type = row.get("entry_type") or ("revenue" if credit > 0 and debit == 0 else "expense")
         amount = float(row.get("amount") if row.get("amount") is not None else (credit if entry_type == "revenue" else debit))
         return {
             **row,
+            "description": desc,
+            "contact_name": contact_name,
             "entry_date": str(row.get("entry_date") or row.get("transaction_date") or datetime.now(UTC).date().isoformat()),
             "entry_type": entry_type,
             "category": row.get("category") or row.get("account_type") or "General",
             "amount": amount,
             "source": row.get("source") or row.get("reference_type") or "manual",
-            "is_voided": bool(row.get("is_voided", False)),
+            "is_voided": is_voided,
+            "voided_reason": voided_reason,
         }
 
     async def get_ledger_entries(
@@ -433,11 +493,15 @@ class SupabaseAdapter:
         if resp.status_code == 400 and "PGRST204" in resp.text:
             amt = float(data.get("amount") or 0.0)
             is_rev = data.get("entry_type") == "revenue"
+            desc = data.get("description") or data.get("category") or "Ledger entry"
+            party = str(data.get("contact_name") or "").strip()
+            if party:
+                desc = f"{desc} [Party: {party}]"
             legacy_doc = {
                 "id": data.get("id") or str(uuid.uuid4()),
                 "business_id": data["business_id"],
                 "transaction_date": str(data.get("entry_date") or datetime.now(UTC).date().isoformat()),
-                "description": data.get("description") or data.get("category") or "Ledger entry",
+                "description": desc,
                 "account_type": data.get("category") or ("Revenue" if is_rev else "Expense"),
                 "debit": 0.0 if is_rev else amt,
                 "credit": amt if is_rev else 0.0,
@@ -450,9 +514,34 @@ class SupabaseAdapter:
         raise HTTPException(status_code=502, detail="The database could not save this record. Please try again.")
 
     async def void_ledger_entry(self, entry_id: str, business_id: str, reason: str) -> dict[str, Any] | None:
+        assert self.client is not None
+        headers = {**self.headers, "Prefer": "return=representation"}
+        params = {"id": f"eq.{entry_id}", "business_id": f"eq.{business_id}"}
         updates = {"is_voided": True, "voided_reason": reason}
-        res = await self._patch("ledger_entries", {"id": f"eq.{entry_id}", "business_id": f"eq.{business_id}"}, updates)
-        return res[0] if res and isinstance(res, list) else None
+        resp = await self.client.patch("/ledger_entries", params=params, json=updates, headers=headers)
+        if resp.status_code in (200, 204):
+            rows = resp.json() if resp.status_code == 200 else []
+            return self._normalize_ledger_row(rows[0]) if isinstance(rows, list) and rows else {"id": entry_id, **updates}
+        # Legacy ledger_entries schema lacks is_voided/voided_reason columns
+        if resp.status_code == 400 and "PGRST204" in resp.text:
+            existing_rows = await self._get("ledger_entries", {**params, "select": "*"})
+            if not existing_rows:
+                return None
+            existing = existing_rows[0]
+            old_desc = str(existing.get("description") or "Ledger entry")
+            if not old_desc.startswith("[VOIDED:"):
+                old_desc = f"[VOIDED: {reason}] {old_desc}"
+            legacy_updates = {
+                "reference_type": "voided",
+                "description": old_desc,
+                "debit": 0.0,
+                "credit": 0.0,
+            }
+            res = await self._patch("ledger_entries", params, legacy_updates)
+            row = res[0] if res and isinstance(res, list) else {**existing, **legacy_updates}
+            return self._normalize_ledger_row(row)
+        logger.error("Supabase PATCH /ledger_entries error: %s %s", resp.status_code, resp.text)
+        return None
 
     # Anomalies & Recommendations
     async def get_anomalies(self, business_id: str) -> list[dict[str, Any]]:

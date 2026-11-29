@@ -150,7 +150,7 @@ export default function PayrollView({ showToast, role }) {
   // Self-Service View for Cashier / Staff
   if (!isManagement) {
     return (
-      <ViewWrap title="My Payslips & Compensation (FR-5.4)" subtitle="Access and download your official monthly compensation statements.">
+      <ViewWrap title="My Payslips & Compensation" subtitle="Access and download your official monthly compensation statements.">
         <Card>
           <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 16, display: "flex", alignItems: "center", gap: 8 }}>
             <DollarSign size={18} color={C.teal} /> My Finalised Payslips
@@ -232,7 +232,7 @@ export default function PayrollView({ showToast, role }) {
 
   return (
     <ViewWrap
-      title="Payroll Calculation & Approvals (FR-5.4, UC-7)"
+      title="Payroll Calculation & Approvals"
       subtitle="Draft monthly payroll runs, apply unpaid leave deductions, and finalise payouts with Human-in-the-Loop approval."
     >
       {/* Top Controls: Selector & Generator */}

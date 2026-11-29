@@ -43,15 +43,15 @@ export default function SubscriptionBillingView({ profile, setProfile, showToast
     }
   };
 
-  const queriesUsed = billing?.queries_used ?? 0;
-  const queriesAllowance = billing?.query_allowance ?? 100;
-  const queriesRemaining = billing?.queries_remaining ?? Math.max(0, queriesAllowance - queriesUsed);
+  const queriesUsed = billing?.ai_queries_used ?? billing?.queries_used ?? 0;
+  const queriesAllowance = billing?.ai_query_allowance ?? billing?.query_allowance ?? 500;
+  const queriesRemaining = billing?.ai_queries_remaining ?? billing?.queries_remaining ?? Math.max(0, queriesAllowance - queriesUsed);
   const pct = Math.min(100, Math.round((queriesUsed / (queriesAllowance || 1)) * 100));
   const isLimitReached = queriesRemaining <= 0;
 
   return (
     <ViewWrap
-      title="Subscription & AI Usage Meter (FR-P.5)"
+      title="Subscription & AI Usage Meter"
       subtitle="Track your monthly AI query consumption across all agent tasks, HR assistance, and operational planners."
     >
       {/* Real-time AI Query Meter */}

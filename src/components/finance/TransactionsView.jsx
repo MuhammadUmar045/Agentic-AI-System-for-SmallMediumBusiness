@@ -196,7 +196,7 @@ export default function TransactionsView({ showToast }) {
 
   return (
     <ViewWrap
-      title="Accounting Ledger & Audit (FR-2.1, FR-2.5, UC-3, UC-10)"
+      title="Accounting Ledger & Audit"
       subtitle="Complete double-entry record, anomaly detection (40% expense spikes & duplicate bills), and CSV reconciliation."
     >
       {/* Top Anomaly Banner */}
@@ -313,8 +313,8 @@ export default function TransactionsView({ showToast }) {
               </thead>
               <tbody>
                 {filteredEntries.map((row) => {
-                  const isVoided = row.status === "voided";
-                  const isIncome = row.entry_type === "income";
+                  const isVoided = Boolean(row.is_voided || row.status === "voided");
+                  const isIncome = row.entry_type === "income" || row.entry_type === "revenue";
                   return (
                     <tr
                       key={row.id}
@@ -324,7 +324,7 @@ export default function TransactionsView({ showToast }) {
                         textDecoration: isVoided ? "line-through" : "none",
                       }}
                     >
-                      <td style={{ padding: "12px", color: C.inkSoft }}>{row.transaction_date}</td>
+                      <td style={{ padding: "12px", color: C.inkSoft }}>{row.entry_date || row.transaction_date || "—"}</td>
                       <td style={{ padding: "12px" }}>
                         <span
                           style={{
@@ -361,8 +361,8 @@ export default function TransactionsView({ showToast }) {
                       </td>
                       <td style={{ padding: "12px" }}>
                         <Badge
-                          text={row.status || "active"}
-                          tone={row.status === "voided" ? "negative" : "positive"}
+                          text={isVoided ? "voided" : (row.status || "active")}
+                          tone={isVoided ? "negative" : "positive"}
                         />
                       </td>
                       <td style={{ padding: "12px", textAlign: "right" }}>

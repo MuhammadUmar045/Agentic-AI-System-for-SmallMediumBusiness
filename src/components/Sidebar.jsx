@@ -48,9 +48,13 @@ export default function Sidebar({
           background: C.navyDeep,
           display: "flex",
           flexDirection: "column",
-          padding: "16px 12px",
+          padding: "16px 14px",
           height: "100vh",
           overflowY: "auto",
+          position: mobileOpen ? "fixed" : undefined,
+          left: mobileOpen ? 0 : undefined,
+          top: mobileOpen ? 0 : undefined,
+          zIndex: 50,
           borderRight: "1px solid rgba(255,255,255,0.06)",
         }}
       >

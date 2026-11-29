@@ -90,7 +90,7 @@ export default function HRAssistantView({ showToast, role }) {
     try {
       setUploading(true);
       await hrUploadPolicy(uploadDocName, uploadContent);
-      showToast("Policy document chunked and vectorized successfully into pgvector.");
+      showToast("Policy document indexed and added to your HR knowledge base.");
       setShowUploadModal(false);
       setUploadDocName("");
       setUploadContent("");
@@ -115,8 +115,8 @@ export default function HRAssistantView({ showToast, role }) {
 
   return (
     <ViewWrap
-      title="HR Policy Intelligence & Grounded Assistant (FR-5.5)"
-      subtitle="Grounded Q&A powered by Supabase pgvector embeddings. Strictly retrieves approved enterprise policies."
+      title="HR Policy Intelligence & Assistant"
+      subtitle="Grounded Q&A strictly from your approved company HR policies."
     >
       <div style={{ display: "grid", gridTemplateColumns: isManagement ? "320px 1fr" : "1fr", gap: 20 }}>
         {/* Left: Document Manager (For HR/Management) */}
@@ -160,7 +160,7 @@ export default function HRAssistantView({ showToast, role }) {
                           {p.document_name}
                         </div>
                         <div style={{ fontSize: 11, color: C.inkSoft }}>
-                          {p.chunks_count || 1} chunk(s) &bull; pgvector
+                          {p.chunks_count || 1} section(s) &bull; Indexed
                         </div>
                       </div>
                       <button
@@ -207,7 +207,7 @@ export default function HRAssistantView({ showToast, role }) {
         {/* Right: Grounded Assistant Chat */}
         <Card style={{ display: "flex", flexDirection: "column", height: 600 }}>
           <div style={{ fontWeight: 700, fontSize: 15, paddingBottom: 12, borderBottom: `1px solid ${C.line}`, display: "flex", alignItems: "center", gap: 8 }}>
-            <MessageSquare size={17} color={C.teal} /> HR Policy Assistant (RAG)
+            <MessageSquare size={17} color={C.teal} /> HR Policy Assistant
           </div>
 
           {/* Messages Stream */}

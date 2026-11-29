@@ -1,5 +1,5 @@
 import React from "react";
-import { TrendingUp, TrendingDown, CheckCircle2 } from "lucide-react";
+import { TrendingUp, TrendingDown, CheckCircle2, AlertTriangle } from "lucide-react";
 import { C } from "../data/constants.js";
 
 export function Btn({ children, variant = "primary", size = "md", onClick, disabled, type = "button", full }) {
@@ -66,15 +66,19 @@ export function Trend({ dir, delta }) {
   );
 }
 
-export function Toast({ message }) {
+export function Toast({ message, tone }) {
   if (!message) return null;
+  const text = typeof message === "string" ? message : String(message?.text || message || "");
+  const isError = tone === "error" || (tone !== "success" && /(error|failed|invalid|not found|required|must be|cannot|expired|no employee|already exists|unable|denied)/i.test(text));
   return (
     <div className="anim-in" style={{
-      position: "fixed", bottom: 24, right: 24, background: C.navyDeep, color: "#fff",
-      padding: "12px 18px", borderRadius: 12, fontSize: 14, fontWeight: 500, zIndex: 200,
-      boxShadow: "0 12px 30px rgba(19,26,44,.35)", display: "flex", alignItems: "center", gap: 10, maxWidth: 320,
+      position: "fixed", bottom: 24, right: 24, background: isError ? "#7F1D1D" : C.navyDeep, color: "#fff",
+      padding: "12px 18px", borderRadius: 12, fontSize: 14, fontWeight: 500, zIndex: 1500,
+      border: isError ? "1px solid rgba(252,165,165,0.45)" : "1px solid rgba(255,255,255,0.08)",
+      boxShadow: "0 12px 30px rgba(19,26,44,.35)", display: "flex", alignItems: "center", gap: 10, maxWidth: 360,
     }}>
-      <CheckCircle2 size={16} color={C.teal} /> {message}
+      {isError ? <AlertTriangle size={16} color="#FCA5A5" style={{ flexShrink: 0 }} /> : <CheckCircle2 size={16} color={C.teal} style={{ flexShrink: 0 }} />}
+      <span>{text}</span>
     </div>
   );
 }

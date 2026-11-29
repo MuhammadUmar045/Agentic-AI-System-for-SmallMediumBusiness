@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { FileDown, History } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -16,18 +16,27 @@ export default function AnalyticsView({ showToast }) {
   const generated = state.reports.length > 0;
   const latest = state.reports[0];
 
-  const generate = () => {
+  const buildReport = useCallback((targetRange) => {
+    const summary = `Revenue is tracked from ${state.finance.series.filter((s) => s.revenue != null).length} actual months plus a live forecast. ` +
+      `Finance has ${derived.approvedRecs.length} approved and ${derived.pendingRecs.length} pending recommendation(s), worth roughly ₨${derived.totalImpact.toLocaleString()} in applied monthly impact. ` +
+      `Inventory currently has ${derived.lowStock.length} item(s) at or below their reorder threshold. ` +
+      `Communication has sent ${derived.sentDrafts.length} of ${state.drafts.length} drafted customer messages. ` +
+      `Recommended focus for ${targetRange.toLowerCase()}: ${derived.lowStock.length > 0 ? "clear the outstanding reorders" : "hold current inventory levels"} and ${derived.pendingRecs.length > 0 ? "review the remaining finance recommendations" : "keep monitoring cash runway"}.`;
+    return { id: `rep-${Date.now()}`, range: targetRange, ts: new Date().toISOString(), summary, kpis: state.finance.kpis, deptScores: derived.deptScores };
+  }, [state.finance.series, state.finance.kpis, state.drafts.length, derived]);
+
+  useEffect(() => {
+    if (state.reports.length === 0) {
+      dispatch({ type: "GENERATE_REPORT", report: buildReport(range) });
+    }
+  }, [state.reports.length, buildReport, dispatch, range]);
+
+  const generate = (targetRange = range) => {
     setLoading(true);
     setTimeout(() => {
-      const summary = `Revenue is tracked from ${state.finance.series.filter((s) => s.revenue != null).length} actual months plus a live forecast. ` +
-        `Finance has ${derived.approvedRecs.length} approved and ${derived.pendingRecs.length} pending recommendation(s), worth roughly ₨${derived.totalImpact.toLocaleString()} in applied monthly impact. ` +
-        `Inventory currently has ${derived.lowStock.length} item(s) at or below their reorder threshold. ` +
-        `Communication has sent ${derived.sentDrafts.length} of ${state.drafts.length} drafted customer messages. ` +
-        `Recommended focus for ${range.toLowerCase()}: ${derived.lowStock.length > 0 ? "clear the outstanding reorders" : "hold current inventory levels"} and ${derived.pendingRecs.length > 0 ? "review the remaining finance recommendations" : "keep monitoring cash runway"}.`;
-      const report = { id: `rep-${Date.now()}`, range, ts: new Date().toISOString(), summary, kpis: state.finance.kpis, deptScores: derived.deptScores };
-      dispatch({ type: "GENERATE_REPORT", report });
+      dispatch({ type: "GENERATE_REPORT", report: buildReport(targetRange) });
       setLoading(false);
-    }, 800);
+    }, 350);
   };
 
   const exportReport = () => {
@@ -40,10 +49,10 @@ export default function AnalyticsView({ showToast }) {
   return (
     <ViewWrap title="Analytics & Reporting" subtitle="One consolidated view across every agent, built from live workspace data.">
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <select value={range} onChange={(e) => setRange(e.target.value)} className="vantage-focus" style={{ padding: "9px 12px", borderRadius: 10, border: `1.5px solid ${C.line}`, fontSize: 13.5 }}>
+        <select value={range} onChange={(e) => { const next = e.target.value; setRange(next); generate(next); }} className="vantage-focus" style={{ padding: "9px 12px", borderRadius: 10, border: `1.5px solid ${C.line}`, fontSize: 13.5 }}>
           {["This Week", "This Month", "This Quarter"].map((r) => <option key={r}>{r}</option>)}
         </select>
-        <Btn variant="primary" onClick={generate} disabled={loading}>{loading ? "Generating…" : "Generate report"}</Btn>
+        <Btn variant="primary" onClick={() => generate(range)} disabled={loading}>{loading ? "Generating…" : "Generate report"}</Btn>
         {generated && <Btn variant="ghost" onClick={exportReport}><FileDown size={14} /> Export latest report</Btn>}
       </div>
 

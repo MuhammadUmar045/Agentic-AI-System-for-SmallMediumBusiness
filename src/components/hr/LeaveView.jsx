@@ -103,7 +103,7 @@ export default function LeaveView({ showToast, role }) {
   const flaggedCount = leaves.filter((l) => l.is_flagged && l.status === "pending").length;
 
   return (
-    <ViewWrap title="Leave Management (FR-5.3)" subtitle="Submit, track, and approve annual, sick, and unpaid leave with automatic overlap and quota validation.">
+    <ViewWrap title="Leave Management" subtitle="Submit, track, and approve annual, sick, and unpaid leave with automatic overlap and quota validation.">
       {/* Metric Cards & Actions */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16, marginBottom: 20 }}>
         <Card>
@@ -148,7 +148,7 @@ export default function LeaveView({ showToast, role }) {
             }}
           >
             <option value="">All Employees</option>
-            {employees.map((emp) => (
+            {employees.filter((emp) => !emp.employment_status || emp.employment_status === "active").map((emp) => (
               <option key={emp.id} value={emp.id}>
                 {emp.full_name} ({emp.role})
               </option>
@@ -353,7 +353,7 @@ export default function LeaveView({ showToast, role }) {
                     }}
                   >
                     <option value="">Myself (Logged-in User)</option>
-                    {employees.map((emp) => (
+                    {employees.filter((emp) => !emp.employment_status || emp.employment_status === "active").map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.full_name} ({emp.role})
                       </option>

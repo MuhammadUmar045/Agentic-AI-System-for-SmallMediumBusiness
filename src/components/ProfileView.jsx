@@ -85,7 +85,7 @@ export default function ProfileView({ profile, setProfile, showToast, onNavigate
   };
 
   return (
-    <ViewWrap title="Profile & Account Settings (FR-P.2, FR-6.1)" subtitle="Manage personal identification, WhatsApp-linked mobile number, and security credentials.">
+    <ViewWrap title="Profile & Account Settings" subtitle="Manage personal identification, WhatsApp-linked mobile number, and security credentials.">
       <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 16 }} className="vantage-grid-2">
         <div>
           {/* Business & Personal Info */}

@@ -102,7 +102,7 @@ export default function EmployeesView({ showToast, role }) {
   );
 
   return (
-    <ViewWrap title="Employees & Roles (FR-5.1)" subtitle="Manage business workforce records, salary structures, and permissions.">
+    <ViewWrap title="Employees & Roles" subtitle="Manage business workforce records, salary structures, and permissions.">
       {/* Top Toolbar */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#fff", padding: "6px 12px", borderRadius: 8, border: `1px solid ${C.line}`, minWidth: 260 }}>

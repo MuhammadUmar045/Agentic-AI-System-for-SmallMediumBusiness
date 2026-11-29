@@ -10,6 +10,7 @@ import {
 import { C, POS_CATEGORIES } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
 import { invStatus, downloadTextFile, normalizeInventoryItem } from "../utils/helpers.js";
+import { financeCreateLedger, getAccessToken } from "../utils/api.js";
 import { Card, Btn, Badge } from "./Primitives.jsx";
 import ViewWrap from "./ViewWrap.jsx";
 
@@ -359,6 +360,18 @@ export default function POSView({ showToast, onNavigate, ownerName, businessName
     // Dispatch to global application state (deducts inventory, records sale, updates revenue)
     dispatch({ type: "COMPLETE_POS_SALE", sale: saleRecord });
 
+    if (getAccessToken()) {
+      financeCreateLedger({
+        entry_type: "revenue",
+        category: "sales",
+        amount: calculations.grandTotal,
+        contact_name: saleRecord.customer,
+        description: `POS Sale ${invoiceNumber} (${saleRecord.items} items)`,
+        source: "pos",
+        transaction_date: new Date().toISOString().split("T")[0],
+      }).catch(() => {});
+    }
+
     playSound("success", soundEnabled);
     setReceiptModal(saleRecord);
     setCart([]);
@@ -664,20 +677,23 @@ export default function POSView({ showToast, onNavigate, ownerName, businessName
                 paddingBottom: 2,
               }}
             >
-              {POS_CATEGORIES.map((cat) => {
-                const isSelected = selectedCategory === cat;
-                const count =
-                  cat === "All"
-                    ? inventoryItems.length
-                    : inventoryItems.filter(
-                        (i) => i.category?.toLowerCase() === cat.toLowerCase()
-                      ).length;
+              {(() => {
+                const cats = Array.from(new Set(inventoryItems.map((i) => i.category).filter(Boolean)));
+                const tabCats = cats.length > 0 ? ["All", ...cats] : POS_CATEGORIES;
+                return tabCats.map((cat) => {
+                  const isSelected = selectedCategory === cat;
+                  const count =
+                    cat === "All"
+                      ? inventoryItems.length
+                      : inventoryItems.filter(
+                          (i) => i.category?.toLowerCase() === cat.toLowerCase()
+                        ).length;
 
-                return (
-                  <button
-                    key={cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    className="vantage-focus"
+                  return (
+                    <button
+                      key={cat}
+                      onClick={() => setSelectedCategory(cat)}
+                      className="vantage-focus"
                     style={{
                       whiteSpace: "nowrap",
                       padding: "5px 12px",
@@ -703,9 +719,10 @@ export default function POSView({ showToast, onNavigate, ownerName, businessName
                     >
                       ({count})
                     </span>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                });
+              })()}
             </div>
           </Card>
 
@@ -1890,7 +1907,7 @@ export default function POSView({ showToast, onNavigate, ownerName, businessName
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <CheckCircle2 size={22} color="#fff" />
                 <div>
-                  <div style={{ fontWeight: 800, fontSize: 16 }}>Payment Successful</div>
+                  <div style={{ fontWeight: 800, fontSize: 16 }}>{receiptModal.isHistory ? "Sale Receipt" : "Payment Successful"}</div>
                   <div style={{ fontSize: 12, opacity: 0.85 }}>Invoice #{receiptModal.invoice}</div>
                 </div>
               </div>

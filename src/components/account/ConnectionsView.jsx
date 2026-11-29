@@ -61,7 +61,7 @@ export default function ConnectionsView({ showToast }) {
 
   return (
     <ViewWrap
-      title="External Connections & Integrations (FR-4.1, FR-6.1, SEC-7)"
+      title="External Connections & Integrations"
       subtitle="Configure Meta WhatsApp Cloud API credentials with HMAC-SHA256 verification and SMTP credentials for HITL customer communications."
     >
       <div style={{ maxWidth: 780 }}>

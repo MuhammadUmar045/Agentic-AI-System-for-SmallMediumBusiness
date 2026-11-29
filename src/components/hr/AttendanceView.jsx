@@ -89,7 +89,7 @@ export default function AttendanceView({ showToast, role }) {
   const totalHours = records.reduce((acc, r) => acc + (r.net_hours || 0), 0);
 
   return (
-    <ViewWrap title="Attendance & Shift Clock (FR-5.2)" subtitle="Monitor working hours, incomplete shifts, and HR audit-logged corrections.">
+    <ViewWrap title="Attendance & Shift Clock" subtitle="Monitor working hours, incomplete shifts, and HR audit-logged corrections.">
       {/* Top Action & Stats Bar */}
       <div style={{ display: "grid", gridTemplateColumns: "1.2fr 2fr", gap: 16, marginBottom: 20 }} className="vantage-grid-2">
         {/* Quick Clock Card */}
@@ -133,7 +133,7 @@ export default function AttendanceView({ showToast, role }) {
             style={{ padding: "6px 10px", borderRadius: 8, border: `1px solid ${C.line}`, background: "#fff", fontSize: 13 }}
           >
             <option value="">All Employees</option>
-            {employees.map((e) => (
+            {employees.filter((e) => !e.employment_status || e.employment_status === "active").map((e) => (
               <option key={e.id} value={e.id}>{e.full_name} ({e.role})</option>
             ))}
           </select>

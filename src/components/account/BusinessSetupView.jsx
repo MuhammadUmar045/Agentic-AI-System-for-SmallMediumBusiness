@@ -63,7 +63,7 @@ export default function BusinessSetupView({ showToast }) {
 
   return (
     <ViewWrap
-      title="Business Setup & Configuration (FR-P.1, FR-5.3, FR-5.4)"
+      title="Business Setup & Configuration"
       subtitle="Configure enterprise parameters, POS tax rates, payroll divisor, and annual leave allowances."
     >
       <div style={{ maxWidth: 720 }}>

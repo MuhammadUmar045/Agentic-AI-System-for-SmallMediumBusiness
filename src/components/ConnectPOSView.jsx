@@ -18,6 +18,16 @@ export default function ConnectPOSView({ showToast, onNavigate }) {
   const disconnect = () => { dispatch({ type: "POS_DISCONNECT" }); showToast("POS disconnected."); };
 
   useEffect(() => {
+    if (status === "connecting" || status === "syncing") {
+      const timer = setTimeout(() => {
+        dispatch({ type: "POS_CONNECTED" });
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [status, dispatch]);
+
+  useEffect(() => {
     if (status !== "connected") return;
     intervalRef.current = setInterval(() => {
       const items = 1 + Math.floor(Math.random() * 6);

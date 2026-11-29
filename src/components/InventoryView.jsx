@@ -221,7 +221,7 @@ export default function InventoryView({ showToast }) {
           <thead>
             <tr style={{ background: C.bg, textAlign: "left" }}>
               {["Product", "Primary Supplier", "Stock", "Reorder threshold", "Demand trend", "Status", "Actions"].map((h) => (
-                <th key={h} style={{ padding: "11px 16px", color: C.inkFaint, fontWeight: 700, fontSize: 12 }}>{h}</th>
+                <th key={h} style={{ padding: "11px 16px", color: C.inkFaint, fontWeight: 700, fontSize: 12, textAlign: h === "Actions" ? "right" : "left" }}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -370,7 +370,7 @@ export default function InventoryView({ showToast }) {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Basmati Rice 5kg"
+                  placeholder="e.g. Classic White Sneakers"
                   value={newItemForm.name}
                   onChange={(e) => setNewItemForm({ ...newItemForm, name: e.target.value })}
                   style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13.5 }}
@@ -382,7 +382,7 @@ export default function InventoryView({ showToast }) {
                   <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 5 }}>Category</label>
                   <input
                     type="text"
-                    placeholder="e.g. Grains, Dairy, Snacks"
+                    placeholder="e.g. Footwear, Apparel, General"
                     value={newItemForm.category}
                     onChange={(e) => setNewItemForm({ ...newItemForm, category: e.target.value })}
                     style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13.5 }}
@@ -403,7 +403,7 @@ export default function InventoryView({ showToast }) {
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 <div>
-                  <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 5 }}>Initial Stock Units</label>
+                  <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 5 }}>{editingItem ? "Current Stock Units" : "Initial Stock Units"}</label>
                   <input
                     type="number"
                     min="0"

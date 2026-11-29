@@ -250,8 +250,8 @@ function planTurn(text, state, derived, dispatch, role) {
 
 const SUGGESTIONS = [
   "Increase Q4 profit by 15%",
-  "Add 5 units of Sultan Ghee",
-  "Check inventory before the Eid rush",
+  "Check low stock items",
+  "Review customer debits and receivables",
   "Generate this month's performance report",
 ];
 
@@ -632,7 +632,7 @@ export default function ChatPlanner({ onNavigate, ownerName, role }) {
               <h2 className="font-display" style={{ fontSize: 24, fontWeight: 600, marginBottom: 6 }}>
                 {ownerName ? `What should we work on, ${ownerName.split(" ")[0]}?` : "What should we work on?"}
               </h2>
-              <p style={{ color: C.inkSoft, fontSize: 14, marginBottom: 24 }}>Set a goal, ask a question, or say "add 5 units of Sultan Ghee" — I can act, not just talk.</p>
+              <p style={{ color: C.inkSoft, fontSize: 14, marginBottom: 24 }}>Set a goal, ask a question, or give an operational command — I can act, not just talk.</p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
                 {SUGGESTIONS.map((s) => (
                   <button key={s} className="vantage-focus" onClick={() => send(s)} style={{

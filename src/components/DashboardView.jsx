@@ -456,6 +456,29 @@ export default function DashboardView({ showToast, onNavigate, business = "", ro
     }));
     const recommendations = [...dbPendingRecs, ...wsRecs];
 
+    // Also include POS sales in revenue & chartData if not already recorded in ledger
+    const ledgerText = ledger.map((l) => String(l.description || "")).join(" ");
+    mergedSales.forEach((s) => {
+      const inv = s.invoice_number || s.invoice || "";
+      if (inv && ledgerText.includes(inv)) return;
+      const k = dateKey(s.created_at || s.ts || new Date());
+      const amt = Number(s.total_amount ?? s.total ?? 0);
+      if (!k || !amt) return;
+      if (k >= startKey && k <= endKey) {
+        revenue += amt;
+        const pt = byDate.get(k);
+        if (pt) {
+          pt.revenue += amt;
+          pt.net = pt.revenue - pt.expenses;
+        }
+      } else if (k >= prevStartKey && k <= prevEndKey) {
+        prevRevenue += amt;
+      }
+    });
+
+    const chartDataFinal = [...byDate.values()];
+    const hasChartDataFinal = chartDataFinal.some((p) => p.revenue !== 0 || p.expenses !== 0);
+
     return {
       revenue,
       expenses,
@@ -464,8 +487,8 @@ export default function DashboardView({ showToast, onNavigate, business = "", ro
       prevExpenses,
       prevProfit: prevRevenue - prevExpenses,
       marginPct: revenue > 0 ? ((revenue - expenses) / revenue) * 100 : 0,
-      chartData,
-      hasChartData,
+      chartData: chartDataFinal,
+      hasChartData: hasChartDataFinal,
       expenseBreakdown,
       inventoryCount: inventory.length,
       lowStock,
