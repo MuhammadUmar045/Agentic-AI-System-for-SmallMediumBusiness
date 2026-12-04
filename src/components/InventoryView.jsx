@@ -6,7 +6,7 @@ import {
 import { C } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
 import { invStatus, parseSimpleCsv, mapInventoryCsv, downloadTextFile } from "../utils/helpers.js";
-import { agentMapCsv } from "../utils/api.js";
+import { agentMapCsv, getAccessToken, inventoryCreate, inventoryUpdate, inventoryDelete } from "../utils/api.js";
 import { Card, Btn, Badge } from "./Primitives.jsx";
 import ViewWrap from "./ViewWrap.jsx";
 import DomainAgentDrawer from "./DomainAgentDrawer.jsx";
@@ -45,20 +45,45 @@ export default function InventoryView({ showToast }) {
     setAddModalOpen(true);
   };
 
-  const handleAddProductSubmit = (e) => {
+  const handleAddProductSubmit = async (e) => {
     e?.preventDefault();
     if (!newItemForm.name.trim()) {
-      showToast("Please enter a product name.");
+      showToast("Please enter a product name.", "error");
       return;
     }
     const fields = {
       name: newItemForm.name.trim(),
       category: newItemForm.category.trim() || "General",
-      stock: Number(newItemForm.stock) || 0,
-      threshold: Number(newItemForm.threshold) || 0,
-      price: Number(newItemForm.price) || 0,
+      stock: Math.max(0, Number(newItemForm.stock) || 0),
+      threshold: Math.max(1, Number(newItemForm.threshold) || 20),
+      price: Math.max(0, Number(newItemForm.price) || 0),
       supplierName: newItemForm.supplierName.trim() || "Local Supplier",
     };
+
+    if (getAccessToken()) {
+      try {
+        if (editingItem) {
+          if (String(editingItem.id).length > 10) {
+            await inventoryUpdate(editingItem.id, fields);
+          }
+          dispatch({ type: "UPDATE_INVENTORY_ITEM", id: editingItem.id, updates: fields });
+          showToast(`Updated "${fields.name}".`);
+          setEditingItem(null);
+          setAddModalOpen(false);
+          return;
+        }
+        const created = await inventoryCreate(fields);
+        dispatch({ type: "ADD_INVENTORY_ITEM", ...fields, id: created.id, sku: created.sku });
+        showToast(`Added "${created.name}" (${created.sku}) to your inventory.`);
+        setNewItemForm({ name: "", category: "General", stock: 50, threshold: 20, price: 250, supplierName: "" });
+        setAddModalOpen(false);
+        return;
+      } catch (err) {
+        showToast(err.message || "Failed to save product.", "error");
+        return;
+      }
+    }
+
     if (editingItem) {
       dispatch({ type: "UPDATE_INVENTORY_ITEM", id: editingItem.id, updates: fields });
       showToast(`Updated "${fields.name}".`);
@@ -285,8 +310,11 @@ export default function InventoryView({ showToast }) {
                     )}
                     <div style={{ display: "inline-flex", gap: 6, marginLeft: 8 }}>
                       <Btn variant="ghost" size="sm" onClick={() => openEditProduct(i)} title={`Edit ${i.name}`}><Pencil size={14} /> Edit</Btn>
-                      <Btn variant="ghost" size="sm" onClick={() => {
+                      <Btn variant="ghost" size="sm" onClick={async () => {
                         if (window.confirm(`Delete "${i.name}" from inventory?`)) {
+                          if (getAccessToken() && String(i.id).length > 10) {
+                            await inventoryDelete(i.id).catch(() => {});
+                          }
                           dispatch({ type: "DELETE_INVENTORY_ITEM", id: i.id });
                           showToast(`Deleted "${i.name}" from inventory.`);
                         }

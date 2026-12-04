@@ -6,3 +6,4 @@ email-validator>=2.2.0,<3.0
 PyJWT[crypto]>=2.10.0,<3.0
 pwdlib[argon2]>=0.2.0,<1.0
 openai>=1.0.0,<3.0
+reportlab>=4.0.0,<6.0

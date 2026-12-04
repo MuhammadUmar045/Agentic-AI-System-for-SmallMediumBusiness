@@ -1,11 +1,11 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 import json
 import logging
 import re
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from openai import AsyncOpenAI, AuthenticationError, BadRequestError, RateLimitError
 
@@ -13,10 +13,14 @@ from .config import Settings, get_settings
 from .csv_agent import map_and_normalize_csv
 from .database import get_database, lifespan
 from .routers.account import router as account_router
+from .routers.communications import router as communications_router
 from .routers.finance import router as finance_router
 from .routers.hr import router as hr_router
+from .routers.inventory import execute_supplier_reorder_workflow, router as inventory_router
 from .routers.pos import router as pos_router
+from .routers.reports import router as reports_router
 from .routers.whatsapp import router as whatsapp_router
+from .services.quota import check_ai_quota, record_billable_ai_usage
 from .schemas import (
     AddTeamMemberRequest,
     AuthResponse,
@@ -60,6 +64,9 @@ app.include_router(finance_router)
 app.include_router(account_router)
 app.include_router(pos_router)
 app.include_router(whatsapp_router)
+app.include_router(inventory_router)
+app.include_router(communications_router)
+app.include_router(reports_router)
 
 
 def public_user(document: dict, business_name: str | None = None) -> UserResponse:
@@ -364,44 +371,58 @@ ROLE_DIRECTIVES: dict[str, str] = {
 }
 
 
-def build_agent_instructions(workspace_state: dict | None, rag_context: str = "", agent_role: str = "planner") -> str:
+def build_agent_instructions(
+    workspace_state: dict | None,
+    rag_context: str = "",
+    agent_role: str = "planner",
+    live_db_context: dict[str, Any] | None = None,
+) -> str:
     try:
-        snapshot = json.dumps(workspace_state or {}, default=str)[:12000]
+        snapshot = json.dumps(workspace_state or {}, default=str)[:8000]
     except (TypeError, ValueError):
         snapshot = "{}"
+
+    try:
+        db_snapshot = json.dumps(live_db_context or {}, default=str)[:8000]
+    except (TypeError, ValueError):
+        db_snapshot = "{}"
 
     role_key = (agent_role or "planner").strip().lower()
     role_intro = ROLE_DIRECTIVES.get(role_key, ROLE_DIRECTIVES["planner"])
 
     rag_block = ""
     if rag_context:
-        rag_block = f"\nRelevant Business Knowledge Base (Retrieved via pgvector RAG):\n{rag_context}\n"
+        rag_block = f"\nRelevant Business Knowledge Base:\n{rag_context}\n"
 
     return (
         f"{role_intro}\n\n"
         "STRICT BUSINESS-CONTEXT & SCOPE RULES:\n"
-        "1. Answer ONLY using the supplied Dashboard Snapshot, Relevant Business Knowledge Base, and Vantage SME business operations.\n"
-        "2. If the user asks an external, general-knowledge, coding/programming (e.g. 'what is python'), trivia, or off-topic question unrelated to operating this business, "
+        "1. Answer ONLY using the Live Database Snapshot, Dashboard Snapshot, Relevant Business Knowledge Base, and Vantage SME business operations.\n"
+        "2. Always prefer Live Database Snapshot numbers (ledger revenue, expenses, net profit, inventory, purchase orders, communications) as the single source of truth.\n"
+        "3. If the user asks an external, general-knowledge, coding/programming (e.g. 'what is python'), trivia, or off-topic question unrelated to operating this business, "
         "politely decline in 1-2 sentences, state your role for this business, and offer relevant business actions you can help with instead. NEVER write general code tutorials or answer non-business trivia.\n"
-        "3. Never fabricate numbers, products, customers, employees, or financial figures not present in the Dashboard Snapshot or Knowledge Base. If data is missing, state that clearly.\n"
-        "4. Keep answers concise and practical.\n\n"
+        "4. Never fabricate numbers, products, customers, employees, or financial figures not present in the Live Database or Dashboard Snapshot. If no revenue exists, state 0 rather than inventing figures.\n"
+        "5. Never claim a supplier email or external order was sent unless confirmed; when creating a reorder, explain that a Purchase Order and Communication draft were created for review/sending.\n"
+        "6. Keep answers concise and practical (all currency in PKR / Rs.).\n\n"
         f"{rag_block}\n"
         "ACTION RULES:\n"
         "When the user explicitly asks to perform an operational task (approve, reject, reorder, add, update, delete, send, draft), "
         "you MUST include an action block at the very end of your response in this exact format:\n"
         '<!-- ACTIONS: [{"type": "ACTION_TYPE", ...fields}] -->\n\n'
         "Valid action formats:\n"
-        '  {"type": "APPROVE_REC", "id": <number>}\n'
-        '  {"type": "REJECT_REC", "id": <number>}\n'
-        '  {"type": "PLACE_REORDER", "id": <number>}\n'
-        '  {"type": "SEND_DRAFT", "id": <number>}\n'
-        '  {"type": "ADD_INVENTORY_ITEM", "name": "<string>", "stock": <number>, "threshold": <number>}\n'
-        '  {"type": "UPDATE_INVENTORY_STOCK", "id": <number>, "stock": <number>}\n'
-        '  {"type": "DELETE_INVENTORY_ITEM", "id": <number>}\n'
+        '  {"type": "APPROVE_REC", "id": <number_or_string>}\n'
+        '  {"type": "REJECT_REC", "id": <number_or_string>}\n'
+        '  {"type": "PLACE_REORDER", "id": <number_or_string>, "name": "<product name>", "quantity": <number>}\n'
+        '  {"type": "SEND_SUPPLIER_REORDER", "id": <number_or_string>, "name": "<product name>", "quantity": <number>, "supplierName": "<string>", "supplierEmail": "<string>", "channel": "email"}\n'
+        '  {"type": "SEND_DRAFT", "id": <number_or_string>}\n'
+        '  {"type": "ADD_INVENTORY_ITEM", "name": "<string>", "sku": "<optional string>", "category": "<string>", "stock": <number>, "price": <number>, "threshold": <number>, "supplierName": "<string>", "description": "<optional string>"}\n'
+        '  {"type": "UPDATE_INVENTORY_STOCK", "id": <number_or_string>, "name": "<optional string>", "stock": <number>}\n'
+        '  {"type": "DELETE_INVENTORY_ITEM", "id": <number_or_string>}\n'
         '  {"type": "ADD_DRAFT", "customer": "<string>", "draftType": "<string>", "text": "<string>"}\n'
-        '  {"type": "DELETE_DRAFT", "id": <number>}\n\n'
-        "Human-in-the-Loop Rule (SEC-8): Never claim an external payment or bank transfer was executed.\n"
-        f"Dashboard Snapshot:\n{snapshot}"
+        '  {"type": "DELETE_DRAFT", "id": <number_or_string>}\n\n'
+        "Human-in-the-Loop Rule: Never claim an external payment, bank transfer, or unconfirmed email was executed.\n"
+        f"Live Database Snapshot (Single Source of Truth):\n{db_snapshot}\n\n"
+        f"Dashboard Workspace Snapshot:\n{snapshot}"
     )
 
 
@@ -440,7 +461,7 @@ def parse_actions(text: str) -> tuple[str, list[dict]]:
             if not isinstance(a, dict) or a.get("type") not in valid_types:
                 continue
             cleaned = {"type": a["type"]}
-            for f in ("id", "name", "stock", "threshold", "customer", "draftType", "text"):
+            for f in ("id", "name", "sku", "category", "stock", "price", "threshold", "supplierName", "supplierEmail", "description", "quantity", "channel", "customer", "draftType", "text"):
                 if f in a:
                     cleaned[f] = a[f]
             validated.append(cleaned)
@@ -464,6 +485,7 @@ def _get_openai_client(config: Settings) -> AsyncOpenAI:
 @app.post("/api/agent/chat", response_model=ChatResponse)
 async def chat(
     payload: ChatRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
     db=Depends(get_database),
     config: Settings = Depends(get_settings),
@@ -477,13 +499,8 @@ async def chat(
 
     business_id = str(current_user.get("business_id") or current_user.get("owner_id") or current_user["id"])
 
-    # Enforce AI usage meter limit (FR-P.5)
-    sub = await db.get_subscription(business_id)
-    if sub and int(sub.get("ai_queries_used", 0)) >= int(sub.get("ai_query_allowance", 500)):
-        raise HTTPException(
-            status_code=402,
-            detail="Monthly AI query allowance limit reached. Please upgrade your subscription plan in Billing.",
-        )
+    # Enforce AI usage meter limit atomically before invoking LLM
+    sub = await check_ai_quota(db, business_id)
 
     if not config.openai_api_key:
         raise HTTPException(status_code=503, detail="AI service is not configured. Add OPENAI_API_KEY to backend/.env.")
@@ -495,6 +512,63 @@ async def chat(
 
     input_messages = [{"role": item["role"], "content": item["content"]} for item in history]
     input_messages.append({"role": "user", "content": payload.message})
+
+    # Build real-time Live Database Context (Single Source of Truth)
+    now_utc = datetime.now(UTC)
+    today_iso = now_utc.date().isoformat()
+    week_cutoff = (now_utc.date() - timedelta(days=7)).isoformat()
+    month_cutoff = (now_utc.date() - timedelta(days=30)).isoformat()
+
+    ledger = await db.get_ledger_entries(business_id, limit=300)
+    active_ledger = [r for r in ledger if not r.get("is_voided")]
+    total_rev = sum(float(r.get("amount") or 0.0) for r in active_ledger if r.get("entry_type") in ("revenue", "income"))
+    total_exp = sum(float(r.get("amount") or 0.0) for r in active_ledger if r.get("entry_type") == "expense")
+    monthly_exp = sum(float(r.get("amount") or 0.0) for r in active_ledger if r.get("entry_type") == "expense" and str(r.get("entry_date") or "")[:10] >= month_cutoff)
+    weekly_exp = sum(float(r.get("amount") or 0.0) for r in active_ledger if r.get("entry_type") == "expense" and str(r.get("entry_date") or "")[:10] >= week_cutoff)
+    net_profit = total_rev - total_exp
+    cash_runway = round(max(0.0, net_profit) / monthly_exp, 1) if monthly_exp > 0 and net_profit > 0 else 0.0
+
+    db_inventory = await db.get_inventory_items(business_id)
+    db_pos = await db.get_pos_sales(business_id, limit=50)
+    db_pos_orders = await db.get_purchase_orders(business_id)
+    db_comms = await db.get_communications(business_id)
+    db_recs = await db.get_financial_recommendations(business_id)
+
+    live_db_context = {
+        "as_of_date": today_iso,
+        "currency": "PKR",
+        "finance_summary": {
+            "total_revenue": round(total_rev, 2),
+            "total_expenses": round(total_exp, 2),
+            "monthly_expenses_30d": round(monthly_exp, 2),
+            "weekly_expenses_7d": round(weekly_exp, 2),
+            "net_profit": round(net_profit, 2),
+            "cash_runway_months": cash_runway,
+            "ledger_entry_count": len(active_ledger),
+            "recent_ledger_entries": [
+                {
+                    "date": r.get("entry_date"),
+                    "type": r.get("entry_type"),
+                    "category": r.get("category"),
+                    "amount": r.get("amount"),
+                    "description": r.get("description"),
+                    "contact": r.get("contact_name"),
+                }
+                for r in active_ledger[:15]
+            ],
+        },
+        "inventory_items": db_inventory[:40],
+        "recent_pos_sales": db_pos[:15],
+        "purchase_orders": db_pos_orders[:15],
+        "communications_summary": {
+            "total": len(db_comms),
+            "draft": sum(1 for c in db_comms if c.get("status") == "draft"),
+            "pending_approval": sum(1 for c in db_comms if c.get("status") == "pending_approval"),
+            "sent": sum(1 for c in db_comms if c.get("status") == "sent"),
+            "failed": sum(1 for c in db_comms if c.get("status") == "failed"),
+        },
+        "financial_recommendations": db_recs[:10],
+    }
 
     # Retrieve RAG context via pgvector
     rag_context = ""
@@ -522,14 +596,23 @@ async def chat(
         response = await client.chat.completions.create(
             model=config.openai_model,
             messages=[
-                {"role": "system", "content": build_agent_instructions(payload.workspace_state, rag_context=rag_context, agent_role=effective_role)},
+                {
+                    "role": "system",
+                    "content": build_agent_instructions(
+                        payload.workspace_state,
+                        rag_context=rag_context,
+                        agent_role=effective_role,
+                        live_db_context=live_db_context,
+                    ),
+                },
                 *input_messages,
             ],
             max_completion_tokens=800,
             temperature=0.3,
         )
         raw_answer = response.choices[0].message.content.strip()
-        tokens_used = response.usage.total_tokens if response.usage else 120
+        prompt_tokens = response.usage.prompt_tokens if response.usage else 0
+        completion_tokens = response.usage.completion_tokens if response.usage else 120
     except AuthenticationError as error:
         raise HTTPException(status_code=503, detail="OpenAI API key on the server is invalid or expired.") from error
     except RateLimitError as error:
@@ -540,21 +623,120 @@ async def chat(
         logger.exception("Unexpected AI error")
         raise HTTPException(status_code=502, detail="The AI service could not complete this request.") from error
 
-    # Record AI query usage against meter
-    await db.record_ai_usage({
-        "business_id": business_id,
-        "user_id": user_id,
-        "agent_type": effective_role,
-        "model": config.openai_model,
-        "total_tokens": tokens_used,
-        "endpoint": "/api/v1/agent/chat",
-    })
+    # Record billable AI query usage atomically
+    req_id = request.headers.get("X-Idempotency-Key")
+    usage_res = await record_billable_ai_usage(
+        db,
+        business_id=business_id,
+        user_id=user_id,
+        module=effective_role,
+        model=config.openai_model,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        endpoint="/api/v1/agent/chat",
+        request_id=req_id,
+    )
 
     clean_message, actions = parse_actions(raw_answer)
 
     # Managers cannot perform owner-only finance actions
     if current_user.get("role") != "owner":
         actions = [a for a in actions if a.get("type") not in ("APPROVE_REC", "REJECT_REC")]
+
+    # Execute persisted database actions for Inventory & Supplier Reorder & Communications
+    executed_notes: list[str] = []
+    for act in actions:
+        atype = act.get("type")
+        if atype == "ADD_INVENTORY_ITEM":
+            item_name = str(act.get("name") or "").strip()
+            if item_name:
+                existing_match = next((i for i in db_inventory if i.get("name", "").strip().lower() == item_name.lower()), None)
+                if existing_match:
+                    executed_notes.append(f"Product '{item_name}' already exists in inventory (SKU: {existing_match.get('sku')}).")
+                else:
+                    created_item = await db.create_inventory_item({
+                        "business_id": business_id,
+                        "name": item_name,
+                        "sku": act.get("sku") or f"SKU-{uuid4().hex[:6].upper()}",
+                        "category": act.get("category") or "General",
+                        "stock": max(0, int(act.get("stock") or 0)),
+                        "price": max(0.0, float(act.get("price") or 0.0)),
+                        "threshold": max(1, int(act.get("threshold") or 20)),
+                        "supplierName": act.get("supplierName") or "Local Supplier",
+                        "supplierEmail": act.get("supplierEmail") or "",
+                        "description": act.get("description") or "",
+                    })
+                    act["item"] = created_item
+                    db_inventory.append(created_item)
+                    executed_notes.append(f"Saved '{created_item['name']}' (SKU: {created_item['sku']}, Stock: {created_item['stock']}, Price: Rs. {created_item['price']:,.0f}, Threshold: {created_item['threshold']}) to database.")
+
+        elif atype == "UPDATE_INVENTORY_STOCK":
+            target = next(
+                (i for i in db_inventory if str(i["id"]) == str(act.get("id")) or (act.get("name") and act["name"].lower() in i.get("name", "").lower())),
+                None,
+            )
+            if target and act.get("stock") is not None:
+                await db.update_inventory_item(str(target["id"]), business_id, {"stock": max(0, int(act["stock"]))})
+                executed_notes.append(f"Updated stock for '{target['name']}' to {int(act['stock'])} units.")
+
+        elif atype == "DELETE_INVENTORY_ITEM":
+            if act.get("id"):
+                await db.delete_inventory_item(str(act["id"]), business_id)
+
+        elif atype in ("PLACE_REORDER", "SEND_SUPPLIER_REORDER"):
+            target = next(
+                (
+                    i for i in (db_inventory + (payload.workspace_state or {}).get("inventory", []))
+                    if str(i.get("id")) == str(act.get("id")) or (act.get("name") and act["name"].lower() in str(i.get("name", "")).lower())
+                ),
+                None,
+            )
+            if not target and act.get("name"):
+                target = {
+                    "id": None,
+                    "name": act["name"],
+                    "sku": "N/A",
+                    "stock": 0,
+                    "threshold": 20,
+                    "price": float(act.get("price") or 0.0),
+                    "supplierName": act.get("supplierName") or "Local Supplier",
+                    "supplierEmail": act.get("supplierEmail") or "",
+                }
+            if target:
+                wf = await execute_supplier_reorder_workflow(
+                    db,
+                    config,
+                    business_id=business_id,
+                    user_id=user_id,
+                    item=target,
+                    quantity=int(act["quantity"]) if act.get("quantity") else None,
+                    supplier_name=act.get("supplierName"),
+                    supplier_email=act.get("supplierEmail"),
+                    channel=act.get("channel") or "email",
+                    require_approval=True,
+                    send_immediately=False,
+                )
+                act["po_reference"] = wf["po_reference"]
+                act["communication"] = wf["communication"]
+                executed_notes.append(
+                    f"Created Purchase Order {wf['po_reference']} ({wf['recommended_quantity']} units of {target['name']}) and saved supplier message in Communication (Status: Pending Approval)."
+                )
+
+        elif atype == "ADD_DRAFT":
+            comm = await db.create_communication({
+                "business_id": business_id,
+                "recipient_name": act.get("customer") or "Customer",
+                "channel": "email",
+                "direction": "outbound",
+                "subject": f"{act.get('draftType') or 'Follow-up'} — {act.get('customer') or 'Customer'}",
+                "message": act.get("text") or "",
+                "draft_type": act.get("draftType") or "Follow-up",
+                "status": "draft",
+            })
+            act["communication"] = comm
+
+    if executed_notes:
+        clean_message = f"{clean_message}\n\n" + "\n".join(f"• {n}" for n in executed_notes)
 
     now = datetime.now(UTC)
     now_iso = now.isoformat()
@@ -569,7 +751,7 @@ async def chat(
     await db.save_conversation(conversation_id, user_id, messages)
     agents = [effective_role] if effective_role != "planner" else choose_agents(payload.message)
 
-    remaining_queries = max(0, int(sub.get("ai_query_allowance", 500)) - int(sub.get("ai_queries_used", 0)) - 1) if sub else 499
+    remaining_queries = usage_res["ai_queries_remaining"]
 
     return ChatResponse(
         conversation_id=conversation_id,

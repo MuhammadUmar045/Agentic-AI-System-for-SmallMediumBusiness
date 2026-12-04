@@ -514,7 +514,13 @@ export default function ChatPlanner({ onNavigate, ownerName, role }) {
           const actions = serverTurn.actions || [];
           const blockedTypes = role !== "owner" ? ["APPROVE_REC", "REJECT_REC"] : [];
           const allowed = actions.filter((a) => !blockedTypes.includes(a.type));
-          allowed.forEach((a) => dispatch(a));
+          allowed.forEach((a) => {
+            if (a.type === "ADD_INVENTORY_ITEM" && a.item) {
+              dispatch({ type: "ADD_INVENTORY_ITEM", ...a.item });
+            } else {
+              dispatch(a);
+            }
+          });
           const blocked = actions.filter((a) => blockedTypes.includes(a.type));
           const trail = [];
           if (allowed.length) trail.push(`Executed ${allowed.length} action(s)`);

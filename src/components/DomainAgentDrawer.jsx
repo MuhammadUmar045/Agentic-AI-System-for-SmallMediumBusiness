@@ -195,12 +195,37 @@ export default function DomainAgentDrawer({
   };
 
   const executeAction = (action) => {
-    if (action.type === "SEND_SUPPLIER_REORDER") {
+    if (action.type === "ADD_INVENTORY_ITEM") {
+      const it = action.item || action;
+      dispatch({
+        type: "ADD_INVENTORY_ITEM",
+        id: it.id,
+        name: it.name,
+        sku: it.sku,
+        category: it.category,
+        stock: it.stock,
+        price: it.price,
+        threshold: it.threshold,
+        supplierName: it.supplierName,
+        supplierEmail: it.supplierEmail,
+        description: it.description,
+      });
+      showToast(`Added "${it.name}" to inventory (${it.stock} units).`);
+    } else if (action.type === "UPDATE_INVENTORY_STOCK") {
       dispatch(action);
-      showToast(`Purchase order sent to ${action.supplierName} (${action.channel || 'Email'}).`);
+      showToast("Inventory stock updated.");
+    } else if (action.type === "DELETE_INVENTORY_ITEM") {
+      dispatch(action);
+      showToast("Product removed from inventory.");
+    } else if (action.type === "ADD_DRAFT") {
+      dispatch(action);
+      showToast(`Draft saved for ${action.customer || "recipient"}.`);
+    } else if (action.type === "SEND_SUPPLIER_REORDER") {
+      dispatch(action);
+      showToast(action.po_reference ? `Purchase Order ${action.po_reference} created in Communication for approval.` : `Reorder request created for ${action.supplierName || "supplier"}.`);
     } else if (action.type === "SEND_CUSTOMER_DEBIT_REMINDER") {
       dispatch(action);
-      showToast(`${action.channel} reminder sent to ${action.customerName}.`);
+      showToast(`${action.channel} reminder queued for ${action.customerName}.`);
     } else if (action.type === "APPROVE_REC") {
       dispatch({ type: "APPROVE_REC", id: action.id });
       showToast("Recommendation approved!");
@@ -209,7 +234,7 @@ export default function DomainAgentDrawer({
       showToast("Recommendation rejected.");
     } else if (action.type === "PLACE_REORDER") {
       dispatch({ type: "PLACE_REORDER", id: action.id });
-      showToast("Reorder placed with supplier.");
+      showToast(action.po_reference ? `Purchase Order ${action.po_reference} created in Communication for review.` : "Reorder request created in Communication.");
     }
   };
 

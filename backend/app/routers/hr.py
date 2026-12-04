@@ -1044,13 +1044,9 @@ async def ask_hr_assistant(
     business_id = await get_effective_business_id(token_payload)
     user_id = token_payload.get("sub")
 
-    # Check subscription query allowance
-    sub = await db.get_subscription(business_id)
-    if sub and sub.get("ai_queries_used", 0) >= sub.get("ai_query_allowance", 500):
-        raise HTTPException(
-            status_code=402,
-            detail="AI query allowance limit reached. Please upgrade your subscription plan.",
-        )
+    # Check subscription query allowance atomically
+    from ..services.quota import check_ai_quota, record_billable_ai_usage
+    sub = await check_ai_quota(db, business_id)
 
     # Check if question is about user's own leave balance
     q_lower = payload.question.lower()
@@ -1127,17 +1123,19 @@ async def ask_hr_assistant(
         logger.exception("AI Q&A failed")
         raise HTTPException(status_code=502, detail="Failed to generate AI answer from HR policies.") from exc
 
-    # Log AI usage
-    await db.record_ai_usage({
-        "business_id": business_id,
-        "user_id": user_id,
-        "agent_type": "hr_assistant",
-        "model": config.openai_model,
-        "total_tokens": tokens_used,
-        "endpoint": "/api/hr/assistant/ask",
-    })
+    # Log AI usage atomically
+    usage_res = await record_billable_ai_usage(
+        db,
+        business_id=business_id,
+        user_id=user_id,
+        module="hr_assistant",
+        model=config.openai_model,
+        prompt_tokens=response.usage.prompt_tokens if response.usage else 0,
+        completion_tokens=response.usage.completion_tokens if response.usage else tokens_used,
+        endpoint="/api/hr/assistant/ask",
+    )
 
-    remaining = max(0, (sub.get("ai_query_allowance", 500) - sub.get("ai_queries_used", 0) - 1)) if sub else 499
+    remaining = usage_res["ai_queries_remaining"]
 
     return HRAssistantResponse(
         answer=answer,

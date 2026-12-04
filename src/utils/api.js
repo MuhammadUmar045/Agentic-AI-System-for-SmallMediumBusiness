@@ -233,8 +233,53 @@ export const accountUpdateBusinessSetup = (setup) => request("/api/account/busin
 });
 
 export const accountGetBilling = () => request("/api/account/billing");
+export const accountGetBillingDetails = () => request("/api/account/billing/details");
 export const accountUpgradePlan = (targetPlan) => request(`/api/account/billing/upgrade?target_plan=${targetPlan}`, {
   method: "POST",
+});
+
+// ==================== INVENTORY & PROCUREMENT ====================
+export const inventoryList = () => request("/api/inventory/items");
+export const inventoryCreate = (item) => request("/api/inventory/items", {
+  method: "POST",
+  body: JSON.stringify(item),
+});
+export const inventoryUpdate = (id, updates) => request(`/api/inventory/items/${id}`, {
+  method: "PATCH",
+  body: JSON.stringify(updates),
+});
+export const inventoryDelete = (id) => request(`/api/inventory/items/${id}`, {
+  method: "DELETE",
+});
+export const inventoryReorder = (payload) => request("/api/inventory/reorder", {
+  method: "POST",
+  body: JSON.stringify(payload),
+});
+export const inventoryPurchaseOrders = () => request("/api/inventory/purchase-orders");
+
+// ==================== COMMUNICATIONS ====================
+export const commList = () => request("/api/communications");
+export const commCreate = (payload) => request("/api/communications", {
+  method: "POST",
+  body: JSON.stringify(payload),
+});
+export const commUpdate = (id, updates) => request(`/api/communications/${id}`, {
+  method: "PATCH",
+  body: JSON.stringify(updates),
+});
+export const commApprove = (id) => request(`/api/communications/${id}/approve`, { method: "POST" });
+export const commSend = (id) => request(`/api/communications/${id}/send`, { method: "POST" });
+export const commDelete = (id) => request(`/api/communications/${id}`, { method: "DELETE" });
+
+// ==================== REPORTS & PDF EXPORT ====================
+export const reportsGenerate = (period, workspaceInventory = []) => request("/api/reports/generate", {
+  method: "POST",
+  body: JSON.stringify({ period, workspace_inventory: workspaceInventory }),
+});
+export const reportsExportPdf = (period, workspaceInventory = []) => request("/api/reports/export-pdf", {
+  method: "POST",
+  body: JSON.stringify({ period, workspace_inventory: workspaceInventory }),
+  asBlob: true,
 });
 
 export const accountGetConnections = () => request("/api/account/connections");

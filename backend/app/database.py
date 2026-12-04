@@ -198,17 +198,77 @@ class SupabaseAdapter:
         return res[0] if res and isinstance(res, list) else None
 
     # Subscriptions & AI Meter
+    @staticmethod
+    def _normalize_subscription(row: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not row:
+            return None
+        plan = row.get("plan") or row.get("tier") or "standard"
+        used = int(row.get("ai_queries_used") if row.get("ai_queries_used") is not None else (row.get("queries_used") or 0))
+        allowance = int(row.get("ai_query_allowance") if row.get("ai_query_allowance") is not None else 500)
+        return {
+            **row,
+            "plan": plan,
+            "tier": row.get("tier") or plan,
+            "ai_query_allowance": allowance,
+            "ai_queries_used": used,
+            "queries_used": used,
+        }
+
     async def get_subscription(self, business_id: str) -> dict[str, Any] | None:
         rows = await self._get("subscriptions", {"business_id": f"eq.{business_id}", "select": "*"})
-        return rows[0] if rows else None
+        return self._normalize_subscription(rows[0]) if rows else None
+
+    @staticmethod
+    def _to_supabase_tier(plan: str | None) -> str:
+        p = str(plan or "free").strip().lower()
+        return "free" if p in ("standard", "free", "") else p
 
     async def create_subscription(self, sub_data: dict[str, Any]) -> dict[str, Any]:
-        res = await self._post("subscriptions", sub_data)
-        return res[0] if res and isinstance(res, list) else sub_data
+        plan = sub_data.get("plan") or sub_data.get("tier") or "standard"
+        used = int(sub_data.get("ai_queries_used") if sub_data.get("ai_queries_used") is not None else (sub_data.get("queries_used") or 0))
+        payload = {
+            "id": sub_data.get("id") or str(uuid.uuid4()),
+            "business_id": sub_data["business_id"],
+            "tier": self._to_supabase_tier(plan),
+            "status": sub_data.get("status", "active"),
+            "ai_query_allowance": int(sub_data.get("ai_query_allowance", 500)),
+            "queries_used": used,
+        }
+        if sub_data.get("current_period_start"):
+            payload["current_period_start"] = sub_data["current_period_start"]
+        if sub_data.get("current_period_end"):
+            payload["current_period_end"] = sub_data["current_period_end"]
+        res = await self._post("subscriptions", payload)
+        row = res[0] if res and isinstance(res, list) else payload
+        return self._normalize_subscription(row) or payload
 
     async def update_subscription(self, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
-        res = await self._patch("subscriptions", {"business_id": f"eq.{business_id}"}, updates)
-        return res[0] if res and isinstance(res, list) else None
+        payload: dict[str, Any] = {}
+        for k, v in updates.items():
+            if k in ("plan", "tier"):
+                payload["tier"] = self._to_supabase_tier(v)
+            elif k == "ai_queries_used":
+                payload["queries_used"] = v
+            else:
+                payload[k] = v
+        res = await self._patch("subscriptions", {"business_id": f"eq.{business_id}"}, payload)
+        if res and isinstance(res, list):
+            return self._normalize_subscription(res[0])
+        return await self.get_subscription(business_id)
+
+    async def get_ai_usage_logs(self, business_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        rows = await self._get(
+            "ai_usage_logs",
+            {"business_id": f"eq.{business_id}", "select": "*", "order": "created_at.desc", "limit": str(limit)},
+        )
+        return [
+            {
+                **r,
+                "agent_type": r.get("agent_type") or r.get("module") or "planner",
+                "total_tokens": int(r.get("total_tokens") or (int(r.get("prompt_tokens") or 0) + int(r.get("completion_tokens") or 0))),
+            }
+            for r in rows
+        ]
 
     async def record_ai_usage(self, usage_data: dict[str, Any]) -> None:
         log_payload = {
@@ -223,10 +283,11 @@ class SupabaseAdapter:
             await self._post("ai_usage_logs", log_payload)
         except Exception as exc:
             logger.warning("Skipping ai_usage_logs insert due to error: %s", exc)
-        sub = await self.get_subscription(usage_data["business_id"])
-        if sub:
-            used = sub.get("ai_queries_used", 0) + 1
-            await self._patch("subscriptions", {"business_id": f"eq.{usage_data['business_id']}"}, {"ai_queries_used": used})
+        if usage_data.get("success", True):
+            sub = await self.get_subscription(usage_data["business_id"])
+            if sub:
+                used = int(sub.get("ai_queries_used", 0)) + 1
+                await self._patch("subscriptions", {"business_id": f"eq.{usage_data['business_id']}"}, {"queries_used": used})
 
     # Employees & HR
     async def get_employees(self, business_id: str) -> list[dict[str, Any]]:
@@ -556,10 +617,7 @@ class SupabaseAdapter:
         return res[0] if res and isinstance(res, list) else None
 
     async def get_financial_recommendations(self, business_id: str) -> list[dict[str, Any]]:
-        rows = await self._get("financial_recommendations", {"business_id": f"eq.{business_id}", "select": "*", "order": "created_at.desc"})
-        if not rows:
-            rows = await self._get("finance_recommendations", {"business_id": f"eq.{business_id}", "select": "*", "order": "created_at.desc"})
-        return rows
+        return await self._get("finance_recommendations", {"business_id": f"eq.{business_id}", "select": "*", "order": "created_at.desc"})
 
     async def create_financial_recommendation(self, data: dict[str, Any]) -> dict[str, Any]:
         res = await self._post("financial_recommendations", data)
@@ -652,8 +710,8 @@ class SupabaseAdapter:
         return created_sale
 
     async def get_pos_sales(self, business_id: str, limit: int = 100) -> list[dict[str, Any]]:
-        rows = await self._get(
-            "pos_sales",
+        orders = await self._get(
+            "pos_orders",
             {
                 "business_id": f"eq.{business_id}",
                 "select": "*",
@@ -661,26 +719,252 @@ class SupabaseAdapter:
                 "limit": str(limit),
             },
         )
+        return [
+            {
+                **o,
+                "invoice_number": o.get("invoice_number") or o.get("order_number") or str(o.get("id", ""))[:8],
+                "total": float(o.get("total") if o.get("total") is not None else o.get("total_amount", 0.0)),
+                "customer_name": o.get("customer_name") or "Walk-in Customer",
+            }
+            for o in orders
+        ]
+
+    # Inventory & Suppliers
+    async def get_suppliers(self, business_id: str) -> list[dict[str, Any]]:
+        return await self._get("suppliers", {"business_id": f"eq.{business_id}", "select": "*", "order": "name.asc"})
+
+    async def create_supplier(self, data: dict[str, Any]) -> dict[str, Any]:
+        payload = {
+            "id": data.get("id") or str(uuid.uuid4()),
+            "business_id": data["business_id"],
+            "name": data["name"],
+            "contact_person": data.get("contact_person") or data["name"],
+            "email": data.get("email") or "",
+            "phone": data.get("phone") or "",
+            "categories": data.get("categories") or [],
+            "payment_terms": data.get("payment_terms") or "Net 15",
+            "lead_time": int(data.get("lead_time") or 3),
+        }
+        res = await self._post("suppliers", payload)
+        return res[0] if res and isinstance(res, list) else payload
+
+    async def get_inventory_items(self, business_id: str) -> list[dict[str, Any]]:
+        items = await self._get("inventory_items", {"business_id": f"eq.{business_id}", "select": "*", "order": "created_at.desc"})
+        suppliers = await self.get_suppliers(business_id)
+        sup_map = {str(s["id"]): s for s in suppliers}
+        normalized = []
+        for it in items:
+            sup = sup_map.get(str(it.get("supplier_id") or ""))
+            normalized.append({
+                "id": str(it["id"]),
+                "business_id": str(it["business_id"]),
+                "name": it.get("name", ""),
+                "sku": it.get("sku") or "",
+                "category": it.get("category") or "General",
+                "stock": int(it.get("stock") or 0),
+                "threshold": int(it.get("threshold") or 10),
+                "price": float(it.get("price") or 0.0),
+                "cost_price": float(it.get("cost_price") or 0.0),
+                "unit": it.get("unit") or "units",
+                "trend": it.get("trend") or "flat",
+                "reordered": bool(it.get("reordered", False)),
+                "supplier_id": it.get("supplier_id"),
+                "supplierName": (sup or {}).get("name") or "Local Supplier",
+                "supplierEmail": (sup or {}).get("email") or "",
+                "supplierPhone": (sup or {}).get("phone") or "",
+                "created_at": it.get("created_at"),
+            })
+        return normalized
+
+    async def create_inventory_item(self, data: dict[str, Any]) -> dict[str, Any]:
+        business_id = str(data["business_id"])
+        supplier_id = data.get("supplier_id")
+        sup_name = str(data.get("supplierName") or data.get("supplier_name") or "").strip()
+        sup_email = str(data.get("supplierEmail") or data.get("supplier_email") or "").strip()
+        sup_phone = str(data.get("supplierPhone") or data.get("supplier_phone") or "").strip()
+        if not supplier_id and sup_name:
+            suppliers = await self.get_suppliers(business_id)
+            match = next((s for s in suppliers if s.get("name", "").strip().lower() == sup_name.lower()), None)
+            if match:
+                supplier_id = match["id"]
+            else:
+                created_sup = await self.create_supplier({
+                    "business_id": business_id,
+                    "name": sup_name,
+                    "email": sup_email,
+                    "phone": sup_phone,
+                })
+                supplier_id = created_sup["id"]
+
+        payload = {
+            "id": data.get("id") or str(uuid.uuid4()),
+            "business_id": business_id,
+            "sku": data.get("sku") or f"SKU-{uuid.uuid4().hex[:6].upper()}",
+            "name": data["name"],
+            "category": data.get("category") or "General",
+            "price": float(data.get("price") or 0.0),
+            "cost_price": float(data.get("cost_price") or data.get("price") or 0.0),
+            "stock": int(data.get("stock") or 0),
+            "threshold": int(data.get("threshold") or 10),
+            "unit": data.get("unit") or "units",
+            "trend": data.get("trend") or "flat",
+            "reordered": bool(data.get("reordered", False)),
+        }
+        if supplier_id:
+            payload["supplier_id"] = supplier_id
+        res = await self._post("inventory_items", payload)
+        row = res[0] if res and isinstance(res, list) else payload
+        return {
+            **payload,
+            **row,
+            "id": str(row.get("id") or payload["id"]),
+            "supplierName": sup_name or "Local Supplier",
+            "supplierEmail": sup_email,
+            "supplierPhone": sup_phone,
+            "description": data.get("description") or "",
+        }
+
+    async def update_inventory_item(self, item_id: str, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        allowed = {k: v for k, v in updates.items() if k in ("name", "sku", "category", "price", "cost_price", "stock", "threshold", "unit", "trend", "reordered", "supplier_id")}
+        if not allowed:
+            return None
+        res = await self._patch("inventory_items", {"id": f"eq.{item_id}", "business_id": f"eq.{business_id}"}, allowed)
+        return res[0] if res and isinstance(res, list) else None
+
+    async def delete_inventory_item(self, item_id: str, business_id: str) -> bool:
+        assert self.client is not None
+        resp = await self.client.delete("/inventory_items", params={"id": f"eq.{item_id}", "business_id": f"eq.{business_id}"})
+        return resp.status_code in (200, 204)
+
+    # Purchase Orders
+    async def get_purchase_orders(self, business_id: str) -> list[dict[str, Any]]:
+        return await self._get("purchase_orders", {"business_id": f"eq.{business_id}", "select": "*", "order": "created_at.desc"})
+
+    async def create_purchase_order(self, data: dict[str, Any]) -> dict[str, Any]:
+        payload = {
+            "id": data.get("id") or str(uuid.uuid4()),
+            "business_id": data["business_id"],
+            "supplier_name": data["supplier_name"],
+            "supplier_email": data.get("supplier_email") or "",
+            "supplier_phone": data.get("supplier_phone") or "",
+            "status": data.get("status") or "pending_approval",
+            "total_amount": float(data.get("total_amount") or 0.0),
+            "notes": data.get("notes") or "",
+            "requested_by": data.get("requested_by"),
+        }
+        res = await self._post("purchase_orders", payload)
+        row = res[0] if res and isinstance(res, list) else payload
+        if data.get("product_id") and data.get("quantity"):
+            try:
+                await self._post("purchase_order_items", {
+                    "id": str(uuid.uuid4()),
+                    "business_id": data["business_id"],
+                    "purchase_order_id": row["id"],
+                    "product_id": data["product_id"],
+                    "quantity": int(data["quantity"]),
+                    "unit_cost": float(data.get("unit_cost") or 0.0),
+                    "total_cost": float(data.get("total_amount") or 0.0),
+                })
+            except Exception as exc:
+                logger.warning("Skipping purchase_order_items insert: %s", exc)
+        return row
+
+    async def update_purchase_order(self, po_id: str, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        res = await self._patch("purchase_orders", {"id": f"eq.{po_id}", "business_id": f"eq.{business_id}"}, updates)
+        return res[0] if res and isinstance(res, list) else None
+
+    # Communications (stored in customer_messages with structured JSON envelope for full metadata)
+    @staticmethod
+    def _decode_comm(row: dict[str, Any]) -> dict[str, Any]:
+        raw_msg = str(row.get("message") or "")
+        meta: dict[str, Any] = {}
+        body = raw_msg
+        if raw_msg.startswith("<!--COMM_META:") and "-->" in raw_msg:
+            end_idx = raw_msg.index("-->")
+            try:
+                meta = json.loads(raw_msg[len("<!--COMM_META:"):end_idx])
+                body = raw_msg[end_idx + 3:].lstrip("\n")
+            except Exception:
+                pass
+        return {
+            "id": str(row["id"]),
+            "business_id": str(row["business_id"]),
+            "channel": row.get("channel") or meta.get("channel") or "email",
+            "direction": row.get("direction") or "outbound",
+            "recipient_name": meta.get("recipient_name") or "Recipient",
+            "recipient_email": meta.get("recipient_email") or "",
+            "recipient_phone": meta.get("recipient_phone") or "",
+            "subject": meta.get("subject") or "",
+            "message": body,
+            "draft_type": meta.get("draft_type") or "Follow-up",
+            "po_id": meta.get("po_id"),
+            "po_reference": meta.get("po_reference"),
+            "error_message": meta.get("error_message"),
+            "status": row.get("status") or meta.get("status") or "draft",
+            "sent_at": row.get("sent_at"),
+            "created_at": row.get("created_at"),
+        }
+
+    @staticmethod
+    def _encode_comm_message(data: dict[str, Any]) -> str:
+        meta = {
+            "recipient_name": data.get("recipient_name") or "Recipient",
+            "recipient_email": data.get("recipient_email") or "",
+            "recipient_phone": data.get("recipient_phone") or "",
+            "subject": data.get("subject") or "",
+            "draft_type": data.get("draft_type") or "Follow-up",
+            "po_id": data.get("po_id"),
+            "po_reference": data.get("po_reference"),
+            "error_message": data.get("error_message"),
+            "status": data.get("status") or "draft",
+        }
+        return f"<!--COMM_META:{json.dumps(meta)}-->\n{data.get('message') or ''}"
+
+    async def get_communications(self, business_id: str) -> list[dict[str, Any]]:
+        rows = await self._get("customer_messages", {"business_id": f"eq.{business_id}", "select": "*", "order": "created_at.desc"})
+        return [self._decode_comm(r) for r in rows]
+
+    async def create_communication(self, data: dict[str, Any]) -> dict[str, Any]:
+        payload = {
+            "id": data.get("id") or str(uuid.uuid4()),
+            "business_id": data["business_id"],
+            "channel": data.get("channel") or "email",
+            "direction": data.get("direction") or "outbound",
+            "message": self._encode_comm_message(data),
+            "status": data.get("status") or "draft",
+        }
+        if data.get("customer_id"):
+            payload["customer_id"] = data["customer_id"]
+        if data.get("sent_at"):
+            payload["sent_at"] = data["sent_at"]
+        res = await self._post("customer_messages", payload)
+        row = res[0] if res and isinstance(res, list) else payload
+        return self._decode_comm(row)
+
+    async def update_communication(self, comm_id: str, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        rows = await self._get("customer_messages", {"id": f"eq.{comm_id}", "business_id": f"eq.{business_id}", "select": "*"})
         if not rows:
-            orders = await self._get(
-                "pos_orders",
-                {
-                    "business_id": f"eq.{business_id}",
-                    "select": "*",
-                    "order": "created_at.desc",
-                    "limit": str(limit),
-                },
-            )
-            return [
-                {
-                    **o,
-                    "invoice_number": o.get("invoice_number") or o.get("order_number") or str(o.get("id", ""))[:8],
-                    "total": float(o.get("total") if o.get("total") is not None else o.get("total_amount", 0.0)),
-                    "customer_name": o.get("customer_name") or "Walk-in Customer",
-                }
-                for o in orders
-            ]
-        return rows
+            return None
+        current = self._decode_comm(rows[0])
+        merged = {**current, **updates}
+        patch_payload: dict[str, Any] = {
+            "message": self._encode_comm_message(merged),
+            "status": merged.get("status", "draft"),
+        }
+        if "channel" in updates:
+            patch_payload["channel"] = updates["channel"]
+        if "sent_at" in updates:
+            patch_payload["sent_at"] = updates["sent_at"]
+        if "approved_by" in updates:
+            patch_payload["approved_by"] = updates["approved_by"]
+        res = await self._patch("customer_messages", {"id": f"eq.{comm_id}", "business_id": f"eq.{business_id}"}, patch_payload)
+        row = res[0] if res and isinstance(res, list) else {**rows[0], **patch_payload}
+        return self._decode_comm(row)
+
+    async def delete_communication(self, comm_id: str, business_id: str) -> bool:
+        assert self.client is not None
+        resp = await self.client.delete("/customer_messages", params={"id": f"eq.{comm_id}", "business_id": f"eq.{business_id}"})
+        return resp.status_code in (200, 204)
 
     # Compatibility methods
     async def get_workspace(self, business_id: str) -> dict[str, Any] | None:
@@ -1115,7 +1399,38 @@ class SQLiteAdapter:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS purchase_orders (
+                id TEXT PRIMARY KEY,
+                business_id TEXT NOT NULL,
+                supplier_name TEXT NOT NULL,
+                supplier_email TEXT,
+                supplier_phone TEXT,
+                status TEXT DEFAULT 'pending_approval',
+                total_amount REAL DEFAULT 0.0,
+                notes TEXT,
+                requested_by TEXT,
+                approved_by TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT
+            );
         """)
+        for ddl in (
+            "ALTER TABLE products ADD COLUMN description TEXT",
+            "ALTER TABLE products ADD COLUMN supplier_name TEXT",
+            "ALTER TABLE products ADD COLUMN supplier_email TEXT",
+            "ALTER TABLE products ADD COLUMN supplier_phone TEXT",
+            "ALTER TABLE products ADD COLUMN reordered INTEGER DEFAULT 0",
+            "ALTER TABLE subscriptions ADD COLUMN current_period_start TEXT",
+            "ALTER TABLE communication_drafts ADD COLUMN po_id TEXT",
+            "ALTER TABLE communication_drafts ADD COLUMN po_reference TEXT",
+            "ALTER TABLE communication_drafts ADD COLUMN error_message TEXT",
+            "ALTER TABLE communication_drafts ADD COLUMN sent_at TEXT",
+        ):
+            try:
+                cur.execute(ddl)
+            except Exception:
+                pass
         conn.commit()
         conn.close()
 
@@ -2126,6 +2441,294 @@ class SQLiteAdapter:
 
     async def search_knowledge(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         return []
+
+    async def get_ai_usage_logs(self, business_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute(
+            "SELECT * FROM ai_usage_logs WHERE business_id = ? ORDER BY created_at DESC LIMIT ?",
+            (business_id, limit),
+        ).fetchall()
+        conn.close()
+        return [
+            {
+                **dict(r),
+                "module": dict(r).get("agent_type") or "planner",
+            }
+            for r in rows
+        ]
+
+    async def get_suppliers(self, business_id: str) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute("SELECT * FROM contacts WHERE business_id = ? AND type = 'supplier' ORDER BY name ASC", (business_id,)).fetchall()
+        conn.close()
+        return [dict(r) for r in rows]
+
+    async def create_supplier(self, data: dict[str, Any]) -> dict[str, Any]:
+        conn = self._get_conn()
+        sup_id = data.get("id") or str(uuid.uuid4())
+        now = datetime.now(UTC).isoformat()
+        conn.execute(
+            "INSERT INTO contacts (id, business_id, name, type, contact_person, phone, email, created_at) VALUES (?, ?, ?, 'supplier', ?, ?, ?, ?)",
+            (sup_id, data["business_id"], data["name"], data.get("contact_person") or data["name"], data.get("phone") or "", data.get("email") or "", now),
+        )
+        conn.commit()
+        conn.close()
+        return {**data, "id": sup_id, "created_at": now}
+
+    async def get_inventory_items(self, business_id: str) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute("SELECT * FROM products WHERE business_id = ? ORDER BY created_at DESC", (business_id,)).fetchall()
+        conn.close()
+        return [
+            {
+                "id": r["id"],
+                "business_id": r["business_id"],
+                "sku": r["sku"],
+                "name": r["name"],
+                "category": r["category"] or "General",
+                "price": float(r["selling_price"] or 0.0),
+                "cost_price": float(r["cost_price"] or 0.0),
+                "stock": int(r["stock_units"] or 0),
+                "threshold": int(r["reorder_threshold"] or 10),
+                "supplier_id": r["supplier_id"],
+                "supplierName": r["supplier_name"] if "supplier_name" in r.keys() and r["supplier_name"] else "Local Supplier",
+                "supplierEmail": r["supplier_email"] if "supplier_email" in r.keys() and r["supplier_email"] else "",
+                "supplierPhone": r["supplier_phone"] if "supplier_phone" in r.keys() and r["supplier_phone"] else "",
+                "description": r["description"] if "description" in r.keys() and r["description"] else "",
+                "reordered": bool(r["reordered"]) if "reordered" in r.keys() else False,
+                "trend": "flat",
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    async def create_inventory_item(self, data: dict[str, Any]) -> dict[str, Any]:
+        conn = self._get_conn()
+        item_id = data.get("id") or str(uuid.uuid4())
+        sku = data.get("sku") or f"SKU-{uuid.uuid4().hex[:6].upper()}"
+        now = datetime.now(UTC).isoformat()
+        conn.execute(
+            """
+            INSERT INTO products (id, business_id, sku, name, category, cost_price, selling_price, stock_units, reorder_threshold, supplier_id, description, supplier_name, supplier_email, supplier_phone, reordered, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item_id,
+                data["business_id"],
+                sku,
+                data["name"],
+                data.get("category") or "General",
+                float(data.get("cost_price") or data.get("price") or 0.0),
+                float(data.get("price") or 0.0),
+                int(data.get("stock") or 0),
+                int(data.get("threshold") or 10),
+                data.get("supplier_id"),
+                data.get("description") or "",
+                data.get("supplierName") or "Local Supplier",
+                data.get("supplierEmail") or "",
+                data.get("supplierPhone") or "",
+                1 if data.get("reordered") else 0,
+                now,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        return {
+            "id": item_id,
+            "business_id": data["business_id"],
+            "sku": sku,
+            "name": data["name"],
+            "category": data.get("category") or "General",
+            "price": float(data.get("price") or 0.0),
+            "cost_price": float(data.get("cost_price") or data.get("price") or 0.0),
+            "stock": int(data.get("stock") or 0),
+            "threshold": int(data.get("threshold") or 10),
+            "supplierName": data.get("supplierName") or "Local Supplier",
+            "supplierEmail": data.get("supplierEmail") or "",
+            "supplierPhone": data.get("supplierPhone") or "",
+            "description": data.get("description") or "",
+            "reordered": bool(data.get("reordered", False)),
+            "trend": "flat",
+            "created_at": now,
+        }
+
+    async def update_inventory_item(self, item_id: str, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        field_map = {
+            "name": "name",
+            "sku": "sku",
+            "category": "category",
+            "price": "selling_price",
+            "cost_price": "cost_price",
+            "stock": "stock_units",
+            "threshold": "reorder_threshold",
+            "supplierName": "supplier_name",
+            "supplierEmail": "supplier_email",
+            "supplierPhone": "supplier_phone",
+            "description": "description",
+            "reordered": "reordered",
+        }
+        cols = []
+        vals = []
+        for k, v in updates.items():
+            if k in field_map:
+                cols.append(f"{field_map[k]} = ?")
+                vals.append(1 if (k == "reordered" and v) else (0 if k == "reordered" else v))
+        if not cols:
+            return None
+        vals.extend([item_id, business_id])
+        conn = self._get_conn()
+        conn.execute(f"UPDATE products SET {', '.join(cols)} WHERE id = ? AND business_id = ?", vals)
+        conn.commit()
+        conn.close()
+        items = await self.get_inventory_items(business_id)
+        return next((i for i in items if i["id"] == item_id), None)
+
+    async def delete_inventory_item(self, item_id: str, business_id: str) -> bool:
+        conn = self._get_conn()
+        cur = conn.execute("DELETE FROM products WHERE id = ? AND business_id = ?", (item_id, business_id))
+        conn.commit()
+        deleted = cur.rowcount > 0
+        conn.close()
+        return deleted
+
+    async def get_purchase_orders(self, business_id: str) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute("SELECT * FROM purchase_orders WHERE business_id = ? ORDER BY created_at DESC", (business_id,)).fetchall()
+        conn.close()
+        return [dict(r) for r in rows]
+
+    async def create_purchase_order(self, data: dict[str, Any]) -> dict[str, Any]:
+        conn = self._get_conn()
+        po_id = data.get("id") or str(uuid.uuid4())
+        now = datetime.now(UTC).isoformat()
+        conn.execute(
+            """
+            INSERT INTO purchase_orders (id, business_id, supplier_name, supplier_email, supplier_phone, status, total_amount, notes, requested_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                po_id,
+                data["business_id"],
+                data["supplier_name"],
+                data.get("supplier_email") or "",
+                data.get("supplier_phone") or "",
+                data.get("status") or "pending_approval",
+                float(data.get("total_amount") or 0.0),
+                data.get("notes") or "",
+                data.get("requested_by"),
+                now,
+                now,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        return {**data, "id": po_id, "created_at": now, "updated_at": now}
+
+    async def update_purchase_order(self, po_id: str, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        if not updates:
+            return None
+        conn = self._get_conn()
+        cols = [f"{k} = ?" for k in updates.keys()] + ["updated_at = ?"]
+        vals = list(updates.values()) + [datetime.now(UTC).isoformat(), po_id, business_id]
+        conn.execute(f"UPDATE purchase_orders SET {', '.join(cols)} WHERE id = ? AND business_id = ?", vals)
+        conn.commit()
+        row = conn.execute("SELECT * FROM purchase_orders WHERE id = ? AND business_id = ?", (po_id, business_id)).fetchone()
+        conn.close()
+        return dict(row) if row else None
+
+    async def get_communications(self, business_id: str) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute("SELECT * FROM communication_drafts WHERE business_id = ? ORDER BY created_at DESC", (business_id,)).fetchall()
+        conn.close()
+        return [
+            {
+                "id": r["id"],
+                "business_id": r["business_id"],
+                "recipient_name": r["recipient_name"],
+                "recipient_email": r["recipient_contact"] if "@" in str(r["recipient_contact"] or "") else "",
+                "recipient_phone": "" if "@" in str(r["recipient_contact"] or "") else (r["recipient_contact"] or ""),
+                "channel": r["channel"] or "email",
+                "direction": "outbound",
+                "subject": r["subject"] or "",
+                "message": r["content"],
+                "draft_type": r["draft_type"] or "Follow-up",
+                "status": r["status"] or "draft",
+                "po_id": r["po_id"] if "po_id" in r.keys() else None,
+                "po_reference": r["po_reference"] if "po_reference" in r.keys() else None,
+                "error_message": r["error_message"] if "error_message" in r.keys() else None,
+                "sent_at": r["sent_at"] if "sent_at" in r.keys() else None,
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    async def create_communication(self, data: dict[str, Any]) -> dict[str, Any]:
+        conn = self._get_conn()
+        cid = data.get("id") or str(uuid.uuid4())
+        now = datetime.now(UTC).isoformat()
+        contact = data.get("recipient_email") or data.get("recipient_phone") or ""
+        conn.execute(
+            """
+            INSERT INTO communication_drafts (id, business_id, customer_id, recipient_name, recipient_contact, channel, subject, content, draft_type, status, po_id, po_reference, error_message, sent_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cid,
+                data["business_id"],
+                data.get("customer_id"),
+                data.get("recipient_name") or "Recipient",
+                contact,
+                data.get("channel") or "email",
+                data.get("subject") or "",
+                data.get("message") or "",
+                data.get("draft_type") or "Follow-up",
+                data.get("status") or "draft",
+                data.get("po_id"),
+                data.get("po_reference"),
+                data.get("error_message"),
+                data.get("sent_at"),
+                now,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        return {**data, "id": cid, "created_at": now}
+
+    async def update_communication(self, comm_id: str, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        col_map = {
+            "recipient_name": "recipient_name",
+            "recipient_email": "recipient_contact",
+            "channel": "channel",
+            "subject": "subject",
+            "message": "content",
+            "draft_type": "draft_type",
+            "status": "status",
+            "error_message": "error_message",
+            "sent_at": "sent_at",
+        }
+        cols = []
+        vals = []
+        for k, v in updates.items():
+            if k in col_map:
+                cols.append(f"{col_map[k]} = ?")
+                vals.append(v)
+        if not cols:
+            return None
+        vals.extend([comm_id, business_id])
+        conn = self._get_conn()
+        conn.execute(f"UPDATE communication_drafts SET {', '.join(cols)} WHERE id = ? AND business_id = ?", vals)
+        conn.commit()
+        conn.close()
+        items = await self.get_communications(business_id)
+        return next((c for c in items if c["id"] == comm_id), None)
+
+    async def delete_communication(self, comm_id: str, business_id: str) -> bool:
+        conn = self._get_conn()
+        cur = conn.execute("DELETE FROM communication_drafts WHERE id = ? AND business_id = ?", (comm_id, business_id))
+        conn.commit()
+        deleted = cur.rowcount > 0
+        conn.close()
+        return deleted
 
 
 @asynccontextmanager

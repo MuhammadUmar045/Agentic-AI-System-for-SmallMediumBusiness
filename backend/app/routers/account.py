@@ -324,16 +324,9 @@ async def get_billing_usage(
     token_payload: dict[str, Any] = Depends(require_role(["owner", "manager"])),
     db=Depends(get_database),
 ) -> BillingUsageResponse:
+    from ..services.quota import ensure_subscription_and_reset_if_needed
     business_id = await get_effective_business_id(token_payload)
-    sub = await db.get_subscription(business_id)
-    if not sub:
-        sub = await db.create_subscription({
-            "business_id": business_id,
-            "plan": "standard",
-            "ai_query_allowance": 500,
-            "ai_queries_used": 0,
-            "status": "active",
-        })
+    sub = await ensure_subscription_and_reset_if_needed(db, business_id)
 
     allowance = int(sub.get("ai_query_allowance", 500))
     used = int(sub.get("ai_queries_used", 0))
@@ -347,6 +340,41 @@ async def get_billing_usage(
         status=sub.get("status", "active"),
         current_period_end=str(sub.get("current_period_end", "")),
     )
+
+
+@router.get("/billing/details")
+async def get_billing_details(
+    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager"])),
+    db=Depends(get_database),
+) -> dict[str, Any]:
+    from ..services.quota import ensure_subscription_and_reset_if_needed
+    business_id = await get_effective_business_id(token_payload)
+    sub = await ensure_subscription_and_reset_if_needed(db, business_id)
+
+    allowance = int(sub.get("ai_query_allowance", 500))
+    used = int(sub.get("ai_queries_used", 0))
+    remaining = max(0, allowance - used)
+    usage_pct = round((used / allowance) * 100, 1) if allowance > 0 else 0.0
+
+    logs = await db.get_ai_usage_logs(business_id, limit=100)
+    agent_breakdown: dict[str, int] = {}
+    for row in logs:
+        mod = str(row.get("module") or row.get("agent_type") or "planner")
+        agent_breakdown[mod] = agent_breakdown.get(mod, 0) + 1
+
+    return {
+        "plan": sub.get("plan", "standard"),
+        "ai_query_allowance": allowance,
+        "ai_queries_used": used,
+        "ai_queries_remaining": remaining,
+        "usage_pct": min(100.0, usage_pct),
+        "status": sub.get("status", "active"),
+        "current_period_start": str(sub.get("current_period_start", "")),
+        "current_period_end": str(sub.get("current_period_end", "")),
+        "agent_breakdown": agent_breakdown,
+        "recent_logs": logs[:25],
+        "payment_provider_note": "Plan upgrades adjust quota immediately in this environment. Stripe/JazzCash live billing requires payment provider webhook configuration.",
+    }
 
 
 @router.post("/billing/upgrade")
