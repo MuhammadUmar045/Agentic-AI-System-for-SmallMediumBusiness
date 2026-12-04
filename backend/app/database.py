@@ -243,6 +243,9 @@ class SupabaseAdapter:
         return self._normalize_subscription(row) or payload
 
     async def update_subscription(self, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        existing = await self.get_subscription(business_id)
+        if not existing:
+            return await self.create_subscription({"business_id": business_id, **updates})
         payload: dict[str, Any] = {}
         for k, v in updates.items():
             if k in ("plan", "tier"):
@@ -863,7 +866,6 @@ class SupabaseAdapter:
                     "product_id": data["product_id"],
                     "quantity": int(data["quantity"]),
                     "unit_cost": float(data.get("unit_cost") or 0.0),
-                    "total_cost": float(data.get("total_amount") or 0.0),
                 })
             except Exception as exc:
                 logger.warning("Skipping purchase_order_items insert: %s", exc)

@@ -519,7 +519,15 @@ async def chat(
     week_cutoff = (now_utc.date() - timedelta(days=7)).isoformat()
     month_cutoff = (now_utc.date() - timedelta(days=30)).isoformat()
 
-    ledger = await db.get_ledger_entries(business_id, limit=300)
+    import asyncio
+    ledger, db_inventory, db_pos, db_pos_orders, db_comms, db_recs = await asyncio.gather(
+        db.get_ledger_entries(business_id, limit=300),
+        db.get_inventory_items(business_id),
+        db.get_pos_sales(business_id, limit=50),
+        db.get_purchase_orders(business_id),
+        db.get_communications(business_id),
+        db.get_financial_recommendations(business_id),
+    )
     active_ledger = [r for r in ledger if not r.get("is_voided")]
     total_rev = sum(float(r.get("amount") or 0.0) for r in active_ledger if r.get("entry_type") in ("revenue", "income"))
     total_exp = sum(float(r.get("amount") or 0.0) for r in active_ledger if r.get("entry_type") == "expense")
@@ -527,12 +535,6 @@ async def chat(
     weekly_exp = sum(float(r.get("amount") or 0.0) for r in active_ledger if r.get("entry_type") == "expense" and str(r.get("entry_date") or "")[:10] >= week_cutoff)
     net_profit = total_rev - total_exp
     cash_runway = round(max(0.0, net_profit) / monthly_exp, 1) if monthly_exp > 0 and net_profit > 0 else 0.0
-
-    db_inventory = await db.get_inventory_items(business_id)
-    db_pos = await db.get_pos_sales(business_id, limit=50)
-    db_pos_orders = await db.get_purchase_orders(business_id)
-    db_comms = await db.get_communications(business_id)
-    db_recs = await db.get_financial_recommendations(business_id)
 
     live_db_context = {
         "as_of_date": today_iso,
