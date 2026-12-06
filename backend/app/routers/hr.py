@@ -966,13 +966,21 @@ def _extract_text_from_upload(filename: str, raw_bytes: bytes) -> str:
     lower = (filename or "").lower()
     if lower.endswith(".pdf"):
         try:
-            import pdfplumber
             pages_txt = []
-            with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
-                for idx, page in enumerate(pdf.pages, start=1):
+            try:
+                from pypdf import PdfReader
+                reader = PdfReader(io.BytesIO(raw_bytes))
+                for idx, page in enumerate(reader.pages, start=1):
                     txt = (page.extract_text() or "").strip()
                     if txt:
                         pages_txt.append(f"[Page {idx}]\n{txt}")
+            except ImportError:
+                import pdfplumber
+                with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+                    for idx, page in enumerate(pdf.pages, start=1):
+                        txt = (page.extract_text() or "").strip()
+                        if txt:
+                            pages_txt.append(f"[Page {idx}]\n{txt}")
             extracted = "\n\n".join(pages_txt).strip()
             if not extracted:
                 raise ValueError("No readable text found in PDF.")
