@@ -312,8 +312,54 @@ class SupabaseAdapter:
         return res[0] if res and isinstance(res, list) else data
 
     async def update_employee(self, employee_id: str, business_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
-        res = await self._patch("employees", {"id": f"eq.{employee_id}", "business_id": f"eq.{business_id}"}, updates)
-        return res[0] if res and isinstance(res, list) else None
+        assert self.client is not None
+        headers = {**self.headers, "Prefer": "return=representation"}
+        current = dict(updates)
+        for _ in range(4):
+            resp = await self.client.patch(
+                "/employees",
+                params={"id": f"eq.{employee_id}", "business_id": f"eq.{business_id}"},
+                json=current,
+                headers=headers,
+            )
+            if resp.status_code in (200, 204):
+                rows = resp.json() if resp.status_code == 200 else []
+                return rows[0] if isinstance(rows, list) and rows else await self.get_employee_by_id(employee_id, business_id)
+            if resp.status_code == 400 and "PGRST204" in resp.text:
+                import re
+                m = re.search(r"Could not find the '([^']+)' column", resp.text)
+                if m:
+                    bad_col = m.group(1)
+                    current = {k: v for k, v in current.items() if k != bad_col}
+                    if not current:
+                        return await self.get_employee_by_id(employee_id, business_id)
+                    continue
+            logger.error("Supabase PATCH /employees error: %s %s", resp.status_code, resp.text)
+            return None
+        return None
+
+    async def delete_employee_permanently(self, employee_id: str, business_id: str) -> dict[str, Any] | None:
+        assert self.client is not None
+        emp = await self.get_employee_by_id(employee_id, business_id)
+        if not emp:
+            return None
+        for table in ("attendance_records", "leave_requests", "payslips"):
+            await self.client.delete(
+                f"/{table}",
+                params={"employee_id": f"eq.{employee_id}", "business_id": f"eq.{business_id}"},
+            )
+        resp = await self.client.delete(
+            "/employees",
+            params={"id": f"eq.{employee_id}", "business_id": f"eq.{business_id}"},
+        )
+        if resp.status_code not in (200, 204):
+            logger.error("Supabase DELETE /employees error: %s %s", resp.status_code, resp.text)
+            return None
+        if emp.get("user_id"):
+            user_row = await self.get_user_by_id(str(emp["user_id"]))
+            if user_row and user_row.get("role") != "owner":
+                await self.update_user_status(str(emp["user_id"]), business_id, "suspended")
+        return emp
 
     # Attendance
     async def get_attendance(
@@ -469,19 +515,44 @@ class SupabaseAdapter:
         )
         return resp.status_code in (200, 204)
 
-    async def search_hr_policies(self, query_vector: list[float], business_id: str, count: int = 4) -> list[dict[str, Any]]:
+    async def search_hr_policies(
+        self,
+        query_vector: list[float] | None,
+        business_id: str,
+        count: int = 4,
+        query_text: str = "",
+    ) -> list[dict[str, Any]]:
         assert self.client is not None
-        payload = {
-            "query_embedding": query_vector,
-            "match_threshold": 0.55,
-            "match_count": count,
-            "filter_business_id": business_id,
-        }
-        resp = await self.client.post("/rpc/match_hr_policies", json=payload)
-        if resp.status_code == 200:
-            return resp.json()
-        logger.error("Failed to search HR policies via RPC: %s %s", resp.status_code, resp.text)
-        return []
+        results: list[dict[str, Any]] = []
+        if query_vector:
+            payload = {
+                "query_embedding": query_vector,
+                "match_threshold": 0.25,
+                "match_count": count,
+                "filter_business_id": business_id,
+            }
+            resp = await self.client.post("/rpc/match_hr_policies", json=payload)
+            if resp.status_code == 200:
+                results = resp.json() or []
+            else:
+                logger.warning("RPC match_hr_policies returned %s: %s", resp.status_code, resp.text)
+
+        # Fallback / supplement with keyword match over business chunks if vector search returned nothing
+        if not results and query_text:
+            all_chunks = await self._get(
+                "hr_policy_chunks",
+                {"business_id": f"eq.{business_id}", "select": "id,business_id,document_name,chunk_index,content"},
+            )
+            tokens = [w for w in "".join(c if c.isalnum() else " " for c in query_text.lower()).split() if len(w) > 2]
+            scored = []
+            for ch in all_chunks:
+                txt = str(ch.get("content") or "").lower()
+                hits = sum(1 for t in tokens if t in txt)
+                if hits > 0:
+                    scored.append((hits, ch))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            results = [{**c, "similarity": round(min(0.95, 0.4 + h * 0.1), 2)} for h, c in scored[:count]]
+        return results
 
     # Ledger & Accounting
     @staticmethod
@@ -1775,6 +1846,24 @@ class SQLiteAdapter:
         conn.close()
         return await self.get_employee_by_id(employee_id, business_id)
 
+    async def delete_employee_permanently(self, employee_id: str, business_id: str) -> dict[str, Any] | None:
+        emp = await self.get_employee_by_id(employee_id, business_id)
+        if not emp:
+            return None
+        conn = self._get_conn()
+        try:
+            conn.execute("DELETE FROM attendance_records WHERE employee_id = ? AND business_id = ?", (employee_id, business_id))
+            conn.execute("DELETE FROM leave_requests WHERE employee_id = ? AND business_id = ?", (employee_id, business_id))
+            conn.execute("DELETE FROM payslips WHERE employee_id = ?", (employee_id,))
+            cur = conn.execute("DELETE FROM employees WHERE id = ? AND business_id = ?", (employee_id, business_id))
+            if emp.get("user_id"):
+                conn.execute("UPDATE users SET status = 'suspended' WHERE id = ? AND role != 'owner'", (emp["user_id"],))
+            conn.commit()
+            deleted = cur.rowcount > 0
+        finally:
+            conn.close()
+        return emp if deleted else None
+
     # Attendance
     async def get_attendance(
         self,
@@ -2085,14 +2174,50 @@ class SQLiteAdapter:
         conn.close()
         return True
 
-    async def search_hr_policies(self, query_vector: list[float], business_id: str, count: int = 4) -> list[dict[str, Any]]:
+    async def search_hr_policies(
+        self,
+        query_vector: list[float] | None,
+        business_id: str,
+        count: int = 4,
+        query_text: str = "",
+    ) -> list[dict[str, Any]]:
         conn = self._get_conn()
         rows = conn.execute(
-            "SELECT id, business_id, document_name, content FROM hr_policy_chunks WHERE business_id = ? LIMIT ?",
-            (business_id, count),
+            "SELECT id, business_id, document_name, chunk_index, content, embedding_json FROM hr_policy_chunks WHERE business_id = ?",
+            (business_id,),
         ).fetchall()
         conn.close()
-        return [{"id": r["id"], "business_id": r["business_id"], "document_name": r["document_name"], "content": r["content"], "similarity": 0.9} for r in rows]
+        if not rows:
+            return []
+
+        tokens = [w for w in "".join(c if c.isalnum() else " " for c in (query_text or "").lower()).split() if len(w) > 2]
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for r in rows:
+            content = str(r["content"] or "")
+            sim = 0.0
+            if query_vector and r["embedding_json"]:
+                try:
+                    emb = json.loads(r["embedding_json"])
+                    dot = sum(a * b for a, b in zip(query_vector, emb))
+                    na = sum(a * a for a in query_vector) ** 0.5
+                    nb = sum(b * b for b in emb) ** 0.5
+                    if na > 0 and nb > 0:
+                        sim = dot / (na * nb)
+                except Exception:
+                    pass
+            kw_hits = sum(1 for t in tokens if t in content.lower())
+            score = sim + (kw_hits * 0.15)
+            if not tokens or sim >= 0.25 or kw_hits > 0:
+                scored.append((score, {
+                    "id": r["id"],
+                    "business_id": r["business_id"],
+                    "document_name": r["document_name"],
+                    "chunk_index": r["chunk_index"],
+                    "content": content,
+                    "similarity": round(score, 3),
+                }))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [item for _, item in scored[:count]]
 
     # Ledger & Accounting
     async def get_ledger_entries(

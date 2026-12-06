@@ -77,7 +77,6 @@ function OrgChartVisual({ compact }) {
 
 export default function AuthScreen({ mode, setMode, onAuth, goBack }) {
   const [form, setForm] = useState({ business: "", owner: "", email: "", password: "" });
-  const [role, setRole] = useState("owner");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -125,48 +124,35 @@ export default function AuthScreen({ mode, setMode, onAuth, goBack }) {
             {isSignup ? "A few details and Vantage will get to work." : "Sign in to pick up where you left off."}
           </p>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            {isSignup && (
-              <Field icon={Building2} placeholder="Business name" value={form.business} onChange={(v) => setForm({ ...form, business: v })} />
-            )}
-            {isSignup && (
-              <Field icon={User} placeholder="Your name" value={form.owner} onChange={(v) => setForm({ ...form, owner: v })} />
-            )}
-            <Field icon={Mail} placeholder="Email address" value={form.email} onChange={(v) => setForm({ ...form, email: v })} />
-            <Field icon={Lock} placeholder="Password" type={showPw ? "text" : "password"} value={form.password}
-              onChange={(v) => setForm({ ...form, password: v })}
-              endIcon={showPw ? EyeOff : Eye} onEndIconClick={() => setShowPw((s) => !s)} />
-          </div>
-
-          <div style={{ marginTop: 20 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700, color: C.inkFaint, marginBottom: 8, textTransform: "uppercase", letterSpacing: .4 }}>
-              {isSignup ? "Choose a role to preview" : "Quick demo access"}
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {["owner", "manager", "cashier"].map((r) => (
-                <button key={r} className="vantage-focus" onClick={() => setRole(r)} style={{
-                  textAlign: "left", padding: "10px 12px", borderRadius: 10,
-                  border: `1.5px solid ${role === r ? C.navy : C.line}`,
-                  background: role === r ? "#F3F4FA" : "#fff",
-                }}>
-                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{ROLE_META[r].label}</div>
-                  <div style={{ fontSize: 12, color: C.inkSoft, marginTop: 2 }}>{ROLE_META[r].desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ marginTop: 22 }}>
-            <Btn variant="amber" full size="lg" disabled={submitting} onClick={async () => {
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
               setError(""); setSubmitting(true);
-              try { await onAuth({ ...form, role }, mode); }
+              try { await onAuth(form, mode); }
               catch (err) { setError(err.message || "Unable to sign in."); }
               finally { setSubmitting(false); }
-            }} >
-              {submitting ? "Please wait…" : (isSignup ? "Create workspace" : "Sign in")} <ArrowRight size={16} />
-            </Btn>
-            {error && <p style={{ color: C.coral, fontSize: 12.5, marginTop: 10, textAlign: "center" }}>{error}</p>}
-          </div>
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {isSignup && (
+                <Field icon={Building2} placeholder="Business name" value={form.business} onChange={(v) => setForm({ ...form, business: v })} />
+              )}
+              {isSignup && (
+                <Field icon={User} placeholder="Your name" value={form.owner} onChange={(v) => setForm({ ...form, owner: v })} />
+              )}
+              <Field icon={Mail} placeholder="Email address" value={form.email} onChange={(v) => setForm({ ...form, email: v })} />
+              <Field icon={Lock} placeholder="Password" type={showPw ? "text" : "password"} value={form.password}
+                onChange={(v) => setForm({ ...form, password: v })}
+                endIcon={showPw ? EyeOff : Eye} onEndIconClick={() => setShowPw((s) => !s)} />
+            </div>
+
+            <div style={{ marginTop: 22 }}>
+              <Btn type="submit" variant="amber" full size="lg" disabled={submitting}>
+                {submitting ? "Please wait…" : (isSignup ? "Create workspace" : "Sign in")} <ArrowRight size={16} />
+              </Btn>
+              {error && <p style={{ color: C.coral, fontSize: 12.5, marginTop: 10, textAlign: "center" }}>{error}</p>}
+            </div>
+          </form>
           {!isSignup && (
             <p style={{ fontSize: 12, color: C.inkFaint, marginTop: 12, textAlign: "center" }}>
               Sign in to access your saved Vantage workspace.

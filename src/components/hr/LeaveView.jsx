@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Calendar, CheckCircle2, XCircle, AlertTriangle, Plus, FileText, Clock, UserCheck } from "lucide-react";
-import { C } from "../../data/constants.js";
+import { C, PERMISSIONS } from "../../data/constants.js";
 import { Card, Btn, Badge } from "../Primitives.jsx";
 import ViewWrap from "../ViewWrap.jsx";
 import { hrListLeave, hrCreateLeave, hrReviewLeave, hrListEmployees } from "../../utils/api.js";
@@ -10,6 +11,7 @@ export default function LeaveView({ showToast, role }) {
   const [employees, setEmployees] = useState([]);
   const [selectedEmp, setSelectedEmp] = useState("");
   const [loading, setLoading] = useState(true);
+  const [viewingLeave, setViewingLeave] = useState(null);
 
   // New Leave Request Modal
   const [showApplyModal, setShowApplyModal] = useState(false);
@@ -26,6 +28,7 @@ export default function LeaveView({ showToast, role }) {
   const [reviewForm, setReviewForm] = useState({ status: "approved", comment: "" });
 
   const isManagement = ["owner", "manager", "hr_officer"].includes(role);
+  const canApproveLeave = PERMISSIONS.canApproveLeave(role);
 
   const fetchLeaveData = async () => {
     try {
@@ -185,7 +188,7 @@ export default function LeaveView({ showToast, role }) {
                   <th style={{ padding: "10px 12px", fontWeight: 600 }}>Reason</th>
                   <th style={{ padding: "10px 12px", fontWeight: 600 }}>Status</th>
                   <th style={{ padding: "10px 12px", fontWeight: 600 }}>Flag</th>
-                  {isManagement && <th style={{ padding: "10px 12px", fontWeight: 600, textAlign: "right" }}>Decision</th>}
+                  {canApproveLeave && <th style={{ padding: "10px 12px", fontWeight: 600, textAlign: "right" }}>Decision</th>}
                 </tr>
               </thead>
               <tbody>
@@ -213,10 +216,34 @@ export default function LeaveView({ showToast, role }) {
                       <div>{l.start_date} → {l.end_date}</div>
                       <div style={{ fontSize: 11, color: C.inkLighter }}>{l.days_count || 1} day(s)</div>
                     </td>
-                    <td style={{ padding: "12px", color: C.inkSoft, maxWidth: 220 }}>
-                      <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {l.reason || "—"}
-                      </div>
+                    <td style={{ padding: "12px", color: C.inkSoft, maxWidth: 240 }}>
+                      <button
+                        type="button"
+                        onClick={() => setViewingLeave(l)}
+                        title="Click to read complete leave reason"
+                        className="vantage-focus"
+                        style={{
+                          background: "none",
+                          border: "none",
+                          padding: 0,
+                          textAlign: "left",
+                          cursor: "pointer",
+                          color: C.navy,
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                        }}
+                      >
+                        <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>
+                          {l.reason || "—"}
+                        </span>
+                        {l.reason && (
+                          <span style={{ fontSize: 11, fontWeight: 700, color: C.teal, flexShrink: 0, textDecoration: "underline" }}>
+                            View
+                          </span>
+                        )}
+                      </button>
                     </td>
                     <td style={{ padding: "12px" }}>
                       {l.status === "approved" && <Badge text="Approved" tone="positive" />}
@@ -245,7 +272,7 @@ export default function LeaveView({ showToast, role }) {
                         <span style={{ color: C.inkLighter, fontSize: 12 }}>—</span>
                       )}
                     </td>
-                    {isManagement && (
+                    {canApproveLeave && (
                       <td style={{ padding: "12px", textAlign: "right" }}>
                         {l.status === "pending" ? (
                           <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
@@ -528,6 +555,117 @@ export default function LeaveView({ showToast, role }) {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Full Leave Reason & Details Modal */}
+      {viewingLeave && createPortal(
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(19, 26, 44, 0.52)",
+            backdropFilter: "blur(3px)",
+            zIndex: 1200,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+          onClick={() => setViewingLeave(null)}
+        >
+          <div
+            style={{
+              background: "#FFF",
+              borderRadius: 14,
+              padding: 24,
+              width: "100%",
+              maxWidth: 520,
+              maxHeight: "88vh",
+              overflowY: "auto",
+              boxShadow: "0 20px 40px rgba(0, 0, 0, 0.22)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 17, color: C.navy }}>Leave Request Details</div>
+                <div style={{ fontSize: 12, color: C.inkFaint, marginTop: 2 }}>
+                  {viewingLeave.created_at ? `Submitted ${new Date(viewingLeave.created_at).toLocaleString()}` : "Leave record"}
+                </div>
+              </div>
+              <button
+                onClick={() => setViewingLeave(null)}
+                style={{ background: "none", border: "none", cursor: "pointer", fontSize: 18, color: C.inkFaint }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, padding: 12, borderRadius: 10, background: C.bg, fontSize: 13, marginBottom: 14 }}>
+              <div><span style={{ color: C.inkFaint }}>Employee:</span> <strong>{viewingLeave.employee_name || "Employee"}</strong></div>
+              <div><span style={{ color: C.inkFaint }}>Type:</span> <strong style={{ textTransform: "capitalize" }}>{viewingLeave.leave_type}</strong></div>
+              <div><span style={{ color: C.inkFaint }}>Dates:</span> <strong>{viewingLeave.start_date} → {viewingLeave.end_date}</strong></div>
+              <div><span style={{ color: C.inkFaint }}>Requested Days:</span> <strong>{viewingLeave.days_count || 1} day(s)</strong></div>
+              <div>
+                <span style={{ color: C.inkFaint }}>Status:</span>{" "}
+                <strong style={{ textTransform: "capitalize" }}>{viewingLeave.status}</strong>
+              </div>
+              {viewingLeave.is_flagged && (
+                <div style={{ color: C.coral, fontWeight: 600 }}>⚠ {viewingLeave.flag_reason || "Flagged for review"}</div>
+              )}
+            </div>
+
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: C.inkFaint, marginBottom: 6, textTransform: "uppercase" }}>
+                Complete Leave Reason
+              </div>
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  border: `1px solid ${C.line}`,
+                  background: "#FAFAFD",
+                  fontSize: 13.5,
+                  lineHeight: 1.6,
+                  color: C.ink,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                }}
+              >
+                {viewingLeave.reason || "No reason provided."}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+              {canApproveLeave && viewingLeave.status === "pending" && (
+                <>
+                  <Btn
+                    variant="ghost"
+                    onClick={() => {
+                      const target = viewingLeave;
+                      setViewingLeave(null);
+                      openReviewModal(target, "rejected");
+                    }}
+                  >
+                    <XCircle size={14} color={C.coral} /> <span style={{ color: C.coral }}>Reject</span>
+                  </Btn>
+                  <Btn
+                    variant="primary"
+                    onClick={() => {
+                      const target = viewingLeave;
+                      setViewingLeave(null);
+                      openReviewModal(target, "approved");
+                    }}
+                  >
+                    <CheckCircle2 size={14} /> Approve
+                  </Btn>
+                </>
+              )}
+              <Btn variant="ghost" onClick={() => setViewingLeave(null)}>Close</Btn>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </ViewWrap>
   );

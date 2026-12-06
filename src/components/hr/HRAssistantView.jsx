@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { MessageSquare, Upload, Trash2, BookOpen, Send, Sparkles, FileText, CheckCircle2, AlertCircle } from "lucide-react";
-import { C } from "../../data/constants.js";
+import { C, PERMISSIONS } from "../../data/constants.js";
 import { Card, Btn, Badge } from "../Primitives.jsx";
 import ViewWrap from "../ViewWrap.jsx";
-import { hrListPolicies, hrUploadPolicy, hrDeletePolicy, hrAskAssistant, accountGetBilling } from "../../utils/api.js";
+import { hrListPolicies, hrUploadPolicy, hrUploadPolicyFile, hrDeletePolicy, hrAskAssistant, accountGetBilling } from "../../utils/api.js";
 
 export default function HRAssistantView({ showToast, role }) {
-  const isManagement = ["owner", "manager", "hr_officer"].includes(role);
+  const isManagement = PERMISSIONS.canUseHRDocs(role);
+  const canCheckBilling = PERMISSIONS.canAccessAdminSettings(role);
 
   const [policies, setPolicies] = useState([]);
   const [messages, setMessages] = useState([
@@ -25,13 +27,14 @@ export default function HRAssistantView({ showToast, role }) {
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadDocName, setUploadDocName] = useState("");
   const [uploadContent, setUploadContent] = useState("");
+  const [uploadFile, setUploadFile] = useState(null);
   const [uploading, setUploading] = useState(false);
 
   const loadData = async () => {
     try {
       const [polList, bill] = await Promise.all([
         hrListPolicies().catch(() => []),
-        accountGetBilling().catch(() => null),
+        canCheckBilling ? accountGetBilling().catch(() => null) : Promise.resolve(null),
       ]);
       setPolicies(polList || []);
       setBillingInfo(bill);
@@ -83,20 +86,25 @@ export default function HRAssistantView({ showToast, role }) {
 
   const handleUploadPolicy = async (e) => {
     e.preventDefault();
-    if (!uploadDocName || !uploadContent) {
-      showToast("Please provide both document name and policy text.");
+    if (!uploadFile && (!uploadDocName.trim() || !uploadContent.trim())) {
+      showToast("Please upload a PDF/DOCX/TXT file or provide both document title and policy text.", "error");
       return;
     }
     try {
       setUploading(true);
-      await hrUploadPolicy(uploadDocName, uploadContent);
+      if (uploadFile) {
+        await hrUploadPolicyFile(uploadFile, uploadDocName.trim());
+      } else {
+        await hrUploadPolicy(uploadDocName.trim(), uploadContent);
+      }
       showToast("Policy document indexed and added to your HR knowledge base.");
       setShowUploadModal(false);
       setUploadDocName("");
       setUploadContent("");
+      setUploadFile(null);
       loadData();
     } catch (err) {
-      showToast(err.message || "Failed to upload and vectorize policy document.");
+      showToast(err.message || "Failed to upload and index policy document.", "error");
     } finally {
       setUploading(false);
     }
@@ -283,18 +291,20 @@ export default function HRAssistantView({ showToast, role }) {
       </div>
 
       {/* Upload Modal */}
-      {showUploadModal && (
+      {showUploadModal && createPortal(
         <div
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(15, 23, 42, 0.5)",
+            background: "rgba(15, 23, 42, 0.52)",
+            backdropFilter: "blur(3px)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            zIndex: 100,
+            zIndex: 1200,
             padding: 16,
           }}
+          onClick={() => !uploading && setShowUploadModal(false)}
         >
           <div
             style={{
@@ -302,9 +312,10 @@ export default function HRAssistantView({ showToast, role }) {
               borderRadius: 12,
               padding: 24,
               width: "100%",
-              maxWidth: 520,
-              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1)",
+              maxWidth: 540,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.15)",
             }}
+            onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
               <div style={{ fontWeight: 700, fontSize: 16, color: C.ink }}>Upload Enterprise Policy Document</div>
@@ -319,11 +330,34 @@ export default function HRAssistantView({ showToast, role }) {
             <form onSubmit={handleUploadPolicy} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.inkSoft, marginBottom: 4 }}>
-                  Document Title
+                  Upload PDF, DOCX, TXT, or Markdown File (Recommended)
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,.docx,.txt,.md"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    setUploadFile(f);
+                    if (f && !uploadDocName) {
+                      setUploadDocName(f.name.replace(/\.[^.]+$/, ""));
+                    }
+                  }}
+                  style={{ width: "100%", fontSize: 13 }}
+                />
+                {uploadFile && (
+                  <div style={{ fontSize: 12, color: C.teal, fontWeight: 600, marginTop: 4 }}>
+                    Selected: {uploadFile.name} ({Math.round(uploadFile.size / 1024)} KB)
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.inkSoft, marginBottom: 4 }}>
+                  Document Title {uploadFile ? "(optional)" : "*"}
                 </label>
                 <input
                   type="text"
-                  required
+                  required={!uploadFile}
                   placeholder="e.g. Annual Leave Policy 2026, Code of Business Conduct"
                   value={uploadDocName}
                   onChange={(e) => setUploadDocName(e.target.value)}
@@ -337,39 +371,42 @@ export default function HRAssistantView({ showToast, role }) {
                 />
               </div>
 
-              <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.inkSoft, marginBottom: 4 }}>
-                  Policy Content / Text
-                </label>
-                <textarea
-                  rows={8}
-                  required
-                  placeholder="Paste the full text or markdown of your company policy here. The system will chunk and generate 1536-dimensional vector embeddings for cosine retrieval."
-                  value={uploadContent}
-                  onChange={(e) => setUploadContent(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "10px",
-                    borderRadius: 8,
-                    border: `1px solid ${C.line}`,
-                    fontSize: 12.5,
-                    lineHeight: 1.5,
-                    resize: "vertical",
-                  }}
-                />
-              </div>
+              {!uploadFile && (
+                <div>
+                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.inkSoft, marginBottom: 4 }}>
+                    Or Paste Policy Content / Text *
+                  </label>
+                  <textarea
+                    rows={7}
+                    required={!uploadFile}
+                    placeholder="Paste the full text or markdown of your company policy here."
+                    value={uploadContent}
+                    onChange={(e) => setUploadContent(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "10px",
+                      borderRadius: 8,
+                      border: `1px solid ${C.line}`,
+                      fontSize: 12.5,
+                      lineHeight: 1.5,
+                      resize: "vertical",
+                    }}
+                  />
+                </div>
+              )}
 
               <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
                 <Btn variant="secondary" type="button" onClick={() => setShowUploadModal(false)}>
                   Cancel
                 </Btn>
                 <Btn type="submit" disabled={uploading}>
-                  {uploading ? "Chunking & Vectorizing..." : "Process & Save"}
+                  {uploading ? "Extracting & Indexing..." : "Process & Save"}
                 </Btn>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </ViewWrap>
   );

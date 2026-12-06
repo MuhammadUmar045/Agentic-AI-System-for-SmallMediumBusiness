@@ -161,6 +161,21 @@ export const hrUploadPolicy = (docName, content) => request("/api/hr/policies", 
   method: "POST",
   body: JSON.stringify({ document_name: docName, content }),
 });
+export const hrUploadPolicyFile = async (file, docName = "") => {
+  const token = getAccessToken();
+  const fd = new FormData();
+  fd.append("file", file);
+  if (docName) fd.append("document_name", docName);
+  const url = new URL("/api/hr/policies/upload-file", `${API_BASE_URL}/`).toString();
+  const res = await fetch(url, {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: fd,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || "Failed to upload policy file.");
+  return body;
+};
 export const hrListPolicies = () => request("/api/hr/policies");
 export const hrDeletePolicy = (docName) => request(`/api/hr/policies/${encodeURIComponent(docName)}`, {
   method: "DELETE",

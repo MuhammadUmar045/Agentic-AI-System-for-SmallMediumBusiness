@@ -88,6 +88,8 @@ export default function AttendanceView({ showToast, role }) {
   const incompleteDays = records.filter((r) => r.status === "incomplete").length;
   const totalHours = records.reduce((acc, r) => acc + (r.net_hours || 0), 0);
 
+  const empMap = Object.fromEntries(employees.map((e) => [String(e.id), e.full_name]));
+
   return (
     <ViewWrap title="Attendance & Shift Clock" subtitle="Monitor working hours, incomplete shifts, and HR audit-logged corrections.">
       {/* Top Action & Stats Bar */}
@@ -166,7 +168,7 @@ export default function AttendanceView({ showToast, role }) {
                 records.map((r) => (
                   <tr key={r.id} style={{ borderBottom: `1px solid ${C.line}` }}>
                     <td style={{ padding: "12px 16px", fontWeight: 600 }}>{r.work_date}</td>
-                    <td style={{ padding: "12px 16px" }}>{r.employee_name || "Self"}</td>
+                    <td style={{ padding: "12px 16px" }}>{r.employee_name || empMap[String(r.employee_id)] || "Employee"}</td>
                     <td style={{ padding: "12px 16px", color: C.inkSoft }}>
                       {r.check_in ? new Date(r.check_in).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
                     </td>

@@ -82,24 +82,24 @@ export const ROLE_NAV = {
     "hr_dashboard", "hr_employees", "hr_attendance", "hr_leave", "hr_payroll", "hr_policies",
     "profile", "manage_roles", "business_setup", "billing", "connections", "connectpos"
   ],
+  hr_officer: [
+    "hr_dashboard", "hr_employees", "hr_attendance", "hr_leave", "hr_payroll", "hr_policies",
+    "analytics", "communication", "profile"
+  ],
   manager: [
     "dashboard", "pos", "chat", "inventory", "communication", "analytics",
     "finance", "transactions",
-    "hr_dashboard", "hr_employees", "hr_attendance", "hr_leave", "hr_payroll", "hr_policies",
-    "profile", "business_setup", "connections", "connectpos"
+    "hr_dashboard", "hr_attendance", "hr_leave",
+    "profile", "connectpos"
   ],
-  hr_officer: [
-    "hr_dashboard", "hr_employees", "hr_attendance", "hr_leave", "hr_payroll", "hr_policies",
+  staff: [
+    "chat", "inventory", "communication",
+    "hr_attendance", "hr_leave", "hr_payroll",
     "profile"
   ],
   cashier: [
     "pos",
-    "hr_attendance", "hr_leave", "hr_payroll", "hr_policies",
-    "profile"
-  ],
-  staff: [
-    "dashboard", "pos", "chat", "inventory", "communication",
-    "hr_attendance", "hr_leave", "hr_payroll", "hr_policies",
+    "hr_attendance", "hr_leave", "hr_payroll",
     "profile"
   ],
   admin: [
@@ -108,6 +108,19 @@ export const ROLE_NAV = {
     "hr_dashboard", "hr_employees", "hr_attendance", "hr_leave", "hr_payroll", "hr_policies",
     "profile", "manage_roles", "business_setup", "billing", "connections", "connectpos"
   ],
+};
+
+export const PERMISSIONS = {
+  canManageEmployees: (role) => ["owner", "hr_officer"].includes(role),
+  canViewAllSalaries: (role) => ["owner", "hr_officer"].includes(role),
+  canEditSalaryOrRole: (role) => ["owner", "hr_officer"].includes(role),
+  canDeleteEmployee: (role) => ["owner", "hr_officer"].includes(role),
+  canApproveLeave: (role) => ["owner", "hr_officer"].includes(role),
+  canOverseeAttendance: (role) => ["owner", "hr_officer", "manager"].includes(role),
+  canManagePayroll: (role) => ["owner", "hr_officer"].includes(role),
+  canUseHRDocs: (role) => ["owner", "hr_officer"].includes(role),
+  canAccessFinance: (role) => ["owner", "manager"].includes(role),
+  canAccessAdminSettings: (role) => role === "owner",
 };
 
 export const ROLE_META = {

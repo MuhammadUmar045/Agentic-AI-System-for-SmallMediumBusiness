@@ -256,7 +256,7 @@ async def update_user_role(
 
 @router.get("/business-setup", response_model=BusinessSetupResponse)
 async def get_business_setup(
-    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager"])),
+    token_payload: dict[str, Any] = Depends(require_role(["owner"])),
     db=Depends(get_database),
 ) -> BusinessSetupResponse:
     business_id = await get_effective_business_id(token_payload)
@@ -321,7 +321,7 @@ async def update_business_setup(
 
 @router.get("/billing", response_model=BillingUsageResponse)
 async def get_billing_usage(
-    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager"])),
+    token_payload: dict[str, Any] = Depends(require_role(["owner"])),
     db=Depends(get_database),
 ) -> BillingUsageResponse:
     from ..services.quota import ensure_subscription_and_reset_if_needed
@@ -344,7 +344,7 @@ async def get_billing_usage(
 
 @router.get("/billing/details")
 async def get_billing_details(
-    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager"])),
+    token_payload: dict[str, Any] = Depends(require_role(["owner"])),
     db=Depends(get_database),
 ) -> dict[str, Any]:
     from ..services.quota import ensure_subscription_and_reset_if_needed
@@ -416,7 +416,7 @@ async def upgrade_plan(
 
 @router.get("/connections", response_model=ConnectionsResponse)
 async def get_connections(
-    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager"])),
+    token_payload: dict[str, Any] = Depends(require_role(["owner"])),
     config: Settings = Depends(get_settings),
 ) -> ConnectionsResponse:
     return ConnectionsResponse(
