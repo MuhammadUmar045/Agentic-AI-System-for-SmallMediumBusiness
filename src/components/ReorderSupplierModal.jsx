@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { X, Mail, MessageCircle, Truck, Package, Sparkles, Check, ChevronRight } from "lucide-react";
 import { C } from "../data/constants.js";
 import { Btn, Badge } from "./Primitives.jsx";
+import { openWhatsAppChat } from "../utils/whatsapp.js";
 
 export default function ReorderSupplierModal({
   open,
@@ -57,15 +58,14 @@ export default function ReorderSupplierModal({
 
   const handleSendWhatsApp = () => {
     const waText = `*Purchase Order - Vantage Store*\n\nDear ${supplier.contactPerson} (${supplier.name}),\nWe would like to order *${qty} units of ${item.name}* (SKU: ${item.sku}).\nDelivery: within ${supplier.leadTime}.\nTerms: ${supplier.paymentTerms}.\nPlease confirm availability. Thank you!`;
-    const cleanPhone = (supplierPhone || "").replace(/[^0-9]/g, "");
-    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(waText)}`, "_blank");
+    if (!openWhatsAppChat(supplierPhone, waText, showToast)) return;
     onConfirmReorder(item.id, {
       supplierName: supplier.name,
       qty,
       channel: "WhatsApp",
       message: waText,
     });
-    showToast(`Purchase order sent to ${supplier.name} on WhatsApp.`);
+    showToast(`Opened WhatsApp draft for ${supplier.name}. Review and press Send in WhatsApp.`);
     onClose();
   };
 

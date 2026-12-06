@@ -9,6 +9,7 @@ import { C, AGENTS } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
 import { invStatus } from "../utils/helpers.js";
 import { agentChat, getAccessToken } from "../utils/api.js";
+import { openWhatsAppChat } from "../utils/whatsapp.js";
 import { Btn, Badge, Card } from "./Primitives.jsx";
 
 function formatInline(line) {
@@ -526,8 +527,10 @@ export default function DomainAgentDrawer({
                         <button
                           key={ai}
                           onClick={() => {
-                            if (act.url) {
-                              window.open(act.url, "_blank");
+                            if (act.whatsapp) {
+                              if (!openWhatsAppChat(act.phone, act.message, showToast)) return;
+                            } else if (act.url) {
+                              window.open(act.url, "_blank", "noopener,noreferrer");
                             }
                             if (act.action) {
                               executeAction(act.action);
@@ -699,9 +702,7 @@ function handleFinanceQuery(t, state, derived, dispatch) {
     const foundCustomer = customers.find((c) => t.includes(c.name.toLowerCase()) || t.includes(c.contactPerson.toLowerCase().split(" ")[0]));
 
     if (foundCustomer) {
-      const waMessage = encodeURIComponent(
-        `Dear ${foundCustomer.contactPerson || foundCustomer.name}, gentle reminder from Vantage Store: Your current outstanding debit balance is ₨${foundCustomer.debit.toLocaleString()}. Kindly arrange payment via Raast or bank transfer. Thank you!`
-      );
+      const waPlainText = `Dear ${foundCustomer.contactPerson || foundCustomer.name}, gentle reminder from Vantage Store: Your current outstanding debit balance is ₨${foundCustomer.debit.toLocaleString()}. Kindly arrange payment via Raast or bank transfer. Thank you!`;
       const emailSubject = encodeURIComponent(`Payment Reminder: Outstanding Debit Balance - ₨${foundCustomer.debit.toLocaleString()}`);
       const emailBody = encodeURIComponent(
         `Dear ${foundCustomer.contactPerson || foundCustomer.name},\n\nThis is a polite reminder from Vantage Store regarding your outstanding debit balance of ₨${foundCustomer.debit.toLocaleString()}.\n\nAccount Status: ${foundCustomer.status.toUpperCase()}\nCredit Limit: ₨${foundCustomer.creditLimit.toLocaleString()}\nLast Purchase: ${foundCustomer.lastPurchase}\n\nPlease transfer to our Raast ID: vantage@raast or settle at our counter.\n\nThank you,\nFinance Department\nVantage Store`
@@ -726,7 +727,8 @@ function handleFinanceQuery(t, state, derived, dispatch) {
               label: "Send via WhatsApp",
               icon: MessageCircle,
               whatsapp: true,
-              url: `https://wa.me/${foundCustomer.phone.replace(/[^0-9]/g, "")}?text=${waMessage}`,
+              phone: foundCustomer.phone,
+              message: waPlainText,
               action: reminderAction,
             },
             {
@@ -811,9 +813,7 @@ function handleInventoryQuery(t, state, derived, dispatch) {
       const emailBodyText = `To: ${supplier.name} (${supplier.email})\nAttn: ${supplier.contactPerson}\n\nDear ${supplier.contactPerson},\n\nWe would like to place an official Purchase Order to restock inventory:\n\n• Product: ${target.name} (SKU: ${target.sku})\n• Quantity: ${reorderQty} units\n• Current Stock: ${target.stock} units (Safety Threshold: ${target.threshold})\n• Target Delivery: Within ${supplier.leadTime}\n• Payment Terms: ${supplier.paymentTerms}\n• Delivery Address: Vantage Store Central Warehouse, Plot 14-B Commercial Area\n\nPlease confirm order receipt and expected dispatch schedule at your earliest.\n\nBest regards,\nInventory & Procurement Team\nVantage Store\nContact: +92 300 0000000`;
       const emailBody = encodeURIComponent(emailBodyText);
 
-      const waText = encodeURIComponent(
-        `Dear ${supplier.contactPerson} (${supplier.name}), Vantage Store would like to place an order for ${reorderQty} units of ${target.name} (SKU: ${target.sku}). Delivery within ${supplier.leadTime}. Please confirm availability. Thank you!`
-      );
+      const waPlainText = `Dear ${supplier.contactPerson} (${supplier.name}), Vantage Store would like to place an order for ${reorderQty} units of ${target.name} (SKU: ${target.sku}). Delivery within ${supplier.leadTime}. Please confirm availability. Thank you!`;
 
       const poAction = {
         type: "SEND_SUPPLIER_REORDER",
@@ -847,7 +847,8 @@ function handleInventoryQuery(t, state, derived, dispatch) {
               label: "Send via WhatsApp",
               icon: MessageCircle,
               whatsapp: true,
-              url: `https://wa.me/${supplier.phone.replace(/[^0-9]/g, "")}?text=${waText}`,
+              phone: supplier.phone,
+              message: waPlainText,
               action: { ...poAction, channel: "WhatsApp" },
             },
           ],

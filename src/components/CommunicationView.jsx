@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Send, RefreshCcw, Plus, Trash2, CheckCircle2, AlertTriangle, Clock } from "lucide-react";
+import { Send, RefreshCcw, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, MessageCircle } from "lucide-react";
 import { C } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
+import { openWhatsAppChat } from "../utils/whatsapp.js";
 import {
   getAccessToken,
   commList,
@@ -33,11 +34,13 @@ export default function CommunicationView({ showToast }) {
   const [selectedId, setSelectedId] = useState(null);
   const [editBody, setEditBody] = useState("");
   const [editEmail, setEditEmail] = useState("");
+  const [editPhone, setEditPhone] = useState("");
   const [editSubject, setEditSubject] = useState("");
   const [showNew, setShowNew] = useState(false);
   const [newForm, setNewForm] = useState({
     customer: "",
     email: "",
+    phone: "",
     subject: "",
     draftType: "Follow-up",
     text: "",
@@ -65,6 +68,7 @@ export default function CommunicationView({ showToast }) {
         id: c.id,
         customer: c.recipient_name || "Recipient",
         email: c.recipient_email || "",
+        phone: c.recipient_phone || "",
         subject: c.subject || "",
         type: c.draft_type || "Follow-up",
         channel: c.channel || "email",
@@ -79,6 +83,7 @@ export default function CommunicationView({ showToast }) {
         ...d,
         status: d.sent ? "sent" : "draft",
         email: "",
+        phone: d.phone || "",
         subject: d.type,
       }));
 
@@ -91,9 +96,10 @@ export default function CommunicationView({ showToast }) {
     if (selected) {
       setEditBody(selected.text || "");
       setEditEmail(selected.email || "");
+      setEditPhone(selected.phone || "");
       setEditSubject(selected.subject || "");
     }
-  }, [selected?.id, selected?.text, selected?.email, selected?.subject]);
+  }, [selected?.id, selected?.text, selected?.email, selected?.phone, selected?.subject]);
 
   const handleSaveEdit = async () => {
     if (!selected) return;
@@ -102,6 +108,7 @@ export default function CommunicationView({ showToast }) {
         await commUpdate(selected.id, {
           message: editBody,
           recipient_email: editEmail,
+          recipient_phone: editPhone,
           subject: editSubject,
         });
         showToast("Changes saved.");
@@ -113,6 +120,25 @@ export default function CommunicationView({ showToast }) {
     }
     dispatch({ type: "UPDATE_DRAFT_TEXT", id: selected.id, text: editBody });
     showToast("Draft updated.");
+  };
+
+  const handleSendWhatsApp = async () => {
+    if (!selected) return;
+    const opened = openWhatsAppChat(editPhone, editBody, showToast);
+    if (!opened) return;
+    if (isAuth) {
+      try {
+        await commUpdate(selected.id, {
+          message: editBody,
+          recipient_email: editEmail,
+          recipient_phone: editPhone,
+          subject: editSubject,
+        });
+      } catch {
+        // Non-blocking: WhatsApp draft already opened in browser
+      }
+    }
+    showToast(`Opened WhatsApp with draft message for ${selected.customer}. Review and send manually in WhatsApp.`);
   };
 
   const regenerate = () => {
@@ -189,6 +215,7 @@ export default function CommunicationView({ showToast }) {
         const created = await commCreate({
           recipient_name: newForm.customer.trim(),
           recipient_email: newForm.email.trim(),
+          recipient_phone: newForm.phone.trim(),
           subject: newForm.subject.trim() || `${newForm.draftType} — ${newForm.customer.trim()}`,
           draft_type: newForm.draftType,
           message: newForm.text.trim(),
@@ -197,7 +224,7 @@ export default function CommunicationView({ showToast }) {
         });
         setTab("unsent");
         setSelectedId(created.id);
-        setNewForm({ customer: "", email: "", subject: "", draftType: "Follow-up", text: "" });
+        setNewForm({ customer: "", email: "", phone: "", subject: "", draftType: "Follow-up", text: "" });
         setShowNew(false);
         showToast(`Draft created for ${created.recipient_name}.`);
         loadComms();
@@ -259,7 +286,7 @@ export default function CommunicationView({ showToast }) {
       {showNew && (
         <Card style={{ marginBottom: 16 }}>
           <form onSubmit={createDraft} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 160px", gap: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 150px", gap: 10 }}>
               <input
                 required
                 placeholder="Recipient / Supplier name *"
@@ -270,9 +297,17 @@ export default function CommunicationView({ showToast }) {
               />
               <input
                 type="email"
-                placeholder="Recipient email (for SMTP delivery)"
+                placeholder="Recipient email (optional)"
                 value={newForm.email}
                 onChange={(e) => setNewForm({ ...newForm, email: e.target.value })}
+                className="vantage-focus"
+                style={{ padding: "8px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13.5 }}
+              />
+              <input
+                type="tel"
+                placeholder="WhatsApp phone (e.g. +92 300 1234567)"
+                value={newForm.phone}
+                onChange={(e) => setNewForm({ ...newForm, phone: e.target.value })}
                 className="vantage-focus"
                 style={{ padding: "8px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13.5 }}
               />
@@ -374,7 +409,7 @@ export default function CommunicationView({ showToast }) {
               </div>
             )}
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 10 }}>
               <div>
                 <label style={{ fontSize: 11.5, fontWeight: 700, color: C.inkFaint }}>Recipient Email</label>
                 <input
@@ -383,6 +418,18 @@ export default function CommunicationView({ showToast }) {
                   placeholder="supplier@example.com"
                   value={editEmail}
                   onChange={(e) => setEditEmail(e.target.value)}
+                  className="vantage-focus"
+                  style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13, marginTop: 4 }}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 11.5, fontWeight: 700, color: C.inkFaint }}>Recipient Phone (WhatsApp)</label>
+                <input
+                  type="tel"
+                  disabled={selected.sent}
+                  placeholder="+92 300 1234567"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
                   className="vantage-focus"
                   style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13, marginTop: 4 }}
                 />
@@ -416,6 +463,14 @@ export default function CommunicationView({ showToast }) {
                 {isAuth && selected.status === "pending_approval" && (
                   <Btn variant="ghost" onClick={handleApprove}><CheckCircle2 size={14} color={C.teal} /> Approve</Btn>
                 )}
+                <Btn
+                  variant="primary"
+                  onClick={handleSendWhatsApp}
+                  disabled={selected.sent}
+                  style={{ background: "#25D366", borderColor: "#25D366", color: "#fff" }}
+                >
+                  <MessageCircle size={14} /> Send via WhatsApp
+                </Btn>
                 <Btn variant="primary" onClick={sendDraft} disabled={selected.sent || sending}>
                   <Send size={14} /> {sending ? "Sending…" : selected.sent ? "Sent" : "Send Email"}
                 </Btn>

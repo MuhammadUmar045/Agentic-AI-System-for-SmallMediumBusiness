@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { X, MessageCircle, Mail, DollarSign, CheckCircle2, User, Phone, MapPin } from "lucide-react";
 import { C } from "../data/constants.js";
 import { Btn, Badge } from "./Primitives.jsx";
+import { openWhatsAppChat } from "../utils/whatsapp.js";
 
 export default function CustomerDebitModal({
   open,
@@ -25,14 +26,13 @@ export default function CustomerDebitModal({
   const [emailBody, setEmailBody] = useState(defaultEmailBody);
 
   const handleSendWhatsApp = () => {
-    const cleanPhone = (customer.phone || "").replace(/[^0-9]/g, "");
-    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(waMessage)}`, "_blank");
+    if (!openWhatsAppChat(customer.phone, waMessage, showToast)) return;
     onSendReminder(customer.id, {
       customerName: customer.name,
       channel: "WhatsApp",
       text: waMessage,
     });
-    showToast(`WhatsApp reminder sent to ${customer.name}.`);
+    showToast(`Opened WhatsApp draft for ${customer.name}. Review and press Send in WhatsApp.`);
     onClose();
   };
 
@@ -382,7 +382,7 @@ export default function CustomerDebitModal({
                   cursor: "pointer",
                 }}
               >
-                <MessageCircle size={15} /> WhatsApp Reminder
+                <MessageCircle size={15} /> Send via WhatsApp
               </button>
               <Btn variant="primary" size="sm" onClick={handleSendEmail}>
                 <Mail size={15} /> Email Statement

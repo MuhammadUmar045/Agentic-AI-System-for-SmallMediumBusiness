@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { MessageSquare, Mail, ShieldCheck, CheckCircle2, AlertTriangle, Save, Key, ExternalLink } from "lucide-react";
+import { Mail, Save } from "lucide-react";
 import { C } from "../../data/constants.js";
 import { Card, Btn, Badge } from "../Primitives.jsx";
 import ViewWrap from "../ViewWrap.jsx";
@@ -57,102 +57,13 @@ export default function ConnectionsView({ showToast }) {
     }
   };
 
-  const webhookUrl = `${window.location.origin}/api/whatsapp/webhook`;
-
   return (
     <ViewWrap
-      title="External Connections & Integrations"
-      subtitle="Configure Meta WhatsApp Cloud API credentials with HMAC-SHA256 verification and SMTP credentials for HITL customer communications."
+      title="External Connections & Email Relay"
+      subtitle="Configure SMTP credentials for Human-in-the-Loop customer and supplier email delivery. WhatsApp uses Click-to-Chat directly in your browser or app with no API setup required."
     >
       <div style={{ maxWidth: 780 }}>
         <form onSubmit={handleSave}>
-          {/* WhatsApp Cloud API */}
-          <Card style={{ marginBottom: 20 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-              <div style={{ fontWeight: 700, fontSize: 15, display: "flex", alignItems: "center", gap: 8, color: C.ink }}>
-                <MessageSquare size={17} color="#25D366" /> Meta WhatsApp Cloud API
-              </div>
-              <Badge
-                text={connections.whatsapp?.phone_number_id ? "Configured" : "Not Connected"}
-                tone={connections.whatsapp?.phone_number_id ? "positive" : "warning"}
-              />
-            </div>
-
-            <p style={{ fontSize: 12.5, color: C.inkSoft, margin: "0 0 14px" }}>
-              Enables automated customer reminders and owner business queries via WhatsApp. Inbound requests are verified via <strong>HMAC-SHA256</strong>.
-            </p>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
-              <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.inkSoft, marginBottom: 4 }}>
-                  Phone Number ID
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. 104829104829104"
-                  value={connections.whatsapp?.phone_number_id || ""}
-                  onChange={(e) =>
-                    setConnections({
-                      ...connections,
-                      whatsapp: { ...connections.whatsapp, phone_number_id: e.target.value },
-                    })
-                  }
-                  style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13 }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.inkSoft, marginBottom: 4 }}>
-                  WhatsApp Business Account (WABA) ID
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. 94820194820194"
-                  value={connections.whatsapp?.waba_id || ""}
-                  onChange={(e) =>
-                    setConnections({
-                      ...connections,
-                      whatsapp: { ...connections.whatsapp, waba_id: e.target.value },
-                    })
-                  }
-                  style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13 }}
-                />
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 14 }}>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.inkSoft, marginBottom: 4 }}>
-                System Access Token
-              </label>
-              <input
-                type="password"
-                placeholder="Bearer token with whatsapp_business_messaging permission"
-                value={connections.whatsapp?.access_token || ""}
-                onChange={(e) =>
-                  setConnections({
-                    ...connections,
-                    whatsapp: { ...connections.whatsapp, access_token: e.target.value },
-                  })
-                }
-                style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13 }}
-              />
-            </div>
-
-            <div style={{ background: "#F8FAFC", padding: 12, borderRadius: 8, border: `1px solid ${C.line}` }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: C.ink, marginBottom: 4 }}>
-                Meta Webhook Endpoint URL:
-              </div>
-              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                <code style={{ fontSize: 12, color: C.teal, background: "#FFF", padding: "4px 8px", borderRadius: 6, border: `1px solid ${C.line}`, flex: 1 }}>
-                  {webhookUrl}
-                </code>
-              </div>
-              <div style={{ fontSize: 11, color: C.inkLighter, marginTop: 6 }}>
-                Meta webhook requests require SHA256 signature verification configured via <code>WHATSAPP_APP_SECRET</code>.
-              </div>
-            </div>
-          </Card>
-
           {/* SMTP Email Configuration */}
           <Card style={{ marginBottom: 20 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>

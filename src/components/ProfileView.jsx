@@ -133,7 +133,7 @@ export default function ProfileView({ profile, setProfile, showToast, onNavigate
 
               <div style={{ marginBottom: 14 }}>
                 <div style={{ fontSize: 12, color: C.inkSoft, fontWeight: 600, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
-                  <Phone size={13} color="#25D366" /> Mobile Phone Number (WhatsApp Linked)
+                  <Phone size={13} color="#25D366" /> Business Phone Number (WhatsApp)
                 </div>
                 <input
                   placeholder="e.g. +923001234567"
@@ -145,7 +145,7 @@ export default function ProfileView({ profile, setProfile, showToast, onNavigate
                   }}
                 />
                 <span style={{ fontSize: 11, color: C.inkLighter, marginTop: 4, display: "block" }}>
-                  Used to authenticate incoming WhatsApp webhook commands with your tenant account.
+                  Business contact number with country code for customer and supplier outreach.
                 </span>
               </div>
 
