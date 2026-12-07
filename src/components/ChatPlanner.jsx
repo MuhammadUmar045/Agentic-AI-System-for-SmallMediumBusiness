@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Sparkles, Send, CheckCircle2, Info, ArrowUpRight, Loader2, Circle, ChevronDown, ChevronRight, Copy, Check } from "lucide-react";
 import { C, AGENTS } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
-import { agentChat, getAccessToken } from "../utils/api.js";
+import { agentChat, getAccessToken, inventoryList } from "../utils/api.js";
 
 function findRecByText(text, recs) {
   const t = text.toLowerCase();
@@ -392,8 +392,9 @@ function TypewriterText({ text, speed = 18 }) {
     setDone(false);
     let i = 0;
     const words = text.split(" ");
+    const step = Math.max(1, Math.ceil(words.length / 75));
     const timer = setInterval(() => {
-      i++;
+      i = Math.min(words.length, i + step);
       setDisplayed(words.slice(0, i).join(" "));
       if (i >= words.length) { clearInterval(timer); setDone(true); }
     }, speed);
@@ -521,6 +522,11 @@ export default function ChatPlanner({ onNavigate, ownerName, role }) {
               dispatch(a);
             }
           });
+          if (allowed.some((a) => a.type === "ADD_INVENTORY_ITEM" || a.type === "REORDER_LOW_STOCK" || a.type === "SEND_SUPPLIER_REORDER")) {
+            inventoryList().then((rows) => {
+              if (Array.isArray(rows)) dispatch({ type: "SET_INVENTORY", items: rows });
+            }).catch(() => {});
+          }
           const blocked = actions.filter((a) => blockedTypes.includes(a.type));
           const trail = [];
           if (allowed.length) trail.push(`Executed ${allowed.length} action(s)`);

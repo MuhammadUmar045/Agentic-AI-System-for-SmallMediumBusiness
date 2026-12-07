@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from ..config import Settings, get_settings
 from ..database import get_database
 from ..security import require_role
-from ..services.mailer import send_email_message
+from ..services.mailer import record_email_send_log, send_business_email
 
 logger = logging.getLogger("vantage.communications")
 
@@ -129,10 +129,13 @@ async def send_communication_endpoint(
 
     channel = (target.get("channel") or "email").lower()
     if channel == "email":
-        result = await send_email_message(
+        subj = target.get("subject") or f"Message from Vantage ({target.get('draft_type', 'Update')})"
+        result = await send_business_email(
+            db,
             config,
+            business_id,
             target.get("recipient_email"),
-            target.get("subject") or f"Message from Vantage ({target.get('draft_type', 'Update')})",
+            subj,
             target.get("message") or "",
         )
         now_iso = datetime.now(UTC).isoformat()
@@ -144,6 +147,17 @@ async def send_communication_endpoint(
                 "error_message": result.get("error"),
                 "sent_at": now_iso if result["sent"] else None,
             },
+        )
+        await record_email_send_log(
+            db,
+            business_id,
+            recipient=str(target.get("recipient_email") or ""),
+            subject=subj,
+            trigger="manual_send",
+            status=result["status"],
+            provider=result.get("provider", "gmail"),
+            error=result.get("error"),
+            po_id=str(target.get("po_id") or ""),
         )
         if result["sent"] and target.get("po_id"):
             await db.update_purchase_order(str(target["po_id"]), business_id, {"status": "sent"})

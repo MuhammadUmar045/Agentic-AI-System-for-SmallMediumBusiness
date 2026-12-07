@@ -1,12 +1,12 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   UploadCloud, FileDown, TrendingUp, TrendingDown, MinusCircle, AlertTriangle,
-  Sparkles, Package, Mail, MessageCircle, Truck, Plus, X, Pencil, Trash2
+  Sparkles, Package, Mail, MessageCircle, Truck, Plus, X, Pencil, Trash2, BarChart3
 } from "lucide-react";
 import { C } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
 import { invStatus, parseSimpleCsv, mapInventoryCsv, downloadTextFile } from "../utils/helpers.js";
-import { agentMapCsv, getAccessToken, inventoryCreate, inventoryUpdate, inventoryDelete } from "../utils/api.js";
+import { agentMapCsv, getAccessToken, inventoryList, inventoryCreate, inventoryUpdate, inventoryDelete, inventoryProfitability } from "../utils/api.js";
 import { Card, Btn, Badge } from "./Primitives.jsx";
 import ViewWrap from "./ViewWrap.jsx";
 import DomainAgentDrawer from "./DomainAgentDrawer.jsx";
@@ -16,8 +16,15 @@ export default function InventoryView({ showToast }) {
   const { state, dispatch } = useAppState();
   const items = state.inventory;
   const suppliers = state.suppliers || [];
+  const canViewProfit = state.role === "owner" || state.role === "manager";
   const lowCount = items.filter((i) => invStatus(i) !== "ok" && !i.reordered).length;
   const fileInputRef = useRef(null);
+
+  const [activeTab, setActiveTab] = useState("stock"); // "stock" | "profitability"
+  const [profitReport, setProfitReport] = useState(null);
+  const [profitLoading, setProfitLoading] = useState(false);
+  const [profitSort, setProfitSort] = useState("total_profit:desc");
+  const [profitCategory, setProfitCategory] = useState("all");
 
   const [agentOpen, setAgentOpen] = useState(false);
   const [selectedReorderItem, setSelectedReorderItem] = useState(null);
@@ -26,22 +33,66 @@ export default function InventoryView({ showToast }) {
   const [editingItem, setEditingItem] = useState(null);
   const [newItemForm, setNewItemForm] = useState({
     name: "",
+    sku: "",
     category: "General",
     stock: 50,
     threshold: 20,
     price: 250,
+    cost_price: 180,
     supplierName: "",
   });
 
+  const loadProfitability = useCallback(async () => {
+    if (!canViewProfit || !getAccessToken()) return;
+    const [sort_by, order] = profitSort.split(":");
+    setProfitLoading(true);
+    try {
+      const data = await inventoryProfitability({
+        sort_by,
+        order,
+        category: profitCategory !== "all" ? profitCategory : undefined,
+      });
+      setProfitReport(data);
+    } catch (err) {
+      showToast(err.message || "Failed to load profitability report.", "error");
+    } finally {
+      setProfitLoading(false);
+    }
+  }, [canViewProfit, profitSort, profitCategory, showToast]);
+
+  useEffect(() => {
+    if (!getAccessToken()) return;
+    inventoryList()
+      .then((rows) => {
+        if (Array.isArray(rows)) dispatch({ type: "SET_INVENTORY", items: rows });
+      })
+      .catch(() => {});
+  }, [dispatch]);
+
+  useEffect(() => {
+    if (activeTab === "profitability" && canViewProfit) {
+      loadProfitability();
+    }
+  }, [activeTab, canViewProfit, loadProfitability]);
+
   const openAddProduct = () => {
     setEditingItem(null);
-    setNewItemForm({ name: "", category: "General", stock: 50, threshold: 20, price: 250, supplierName: "" });
+    setNewItemForm({ name: "", sku: "", category: "General", stock: 50, threshold: 20, price: 250, cost_price: 180, supplierName: "" });
     setAddModalOpen(true);
   };
 
   const openEditProduct = (item) => {
     setEditingItem(item);
-    setNewItemForm({ name: item.name || "", category: item.category || "General", stock: item.stock ?? 0, threshold: item.threshold ?? 20, price: item.price ?? 0, supplierName: item.supplierName || "" });
+    setNewItemForm({
+      name: item.name || "",
+      sku: item.sku || "",
+      category: item.category || "General",
+      stock: item.stock ?? 0,
+      threshold: item.threshold ?? 20,
+      price: item.price ?? 0,
+      cost_price: item.cost_price ?? 0,
+      supplierName: item.supplierName || "",
+    });
     setAddModalOpen(true);
   };
 
@@ -53,29 +104,34 @@ export default function InventoryView({ showToast }) {
     }
     const fields = {
       name: newItemForm.name.trim(),
+      ...(newItemForm.sku.trim() ? { sku: newItemForm.sku.trim() } : {}),
       category: newItemForm.category.trim() || "General",
       stock: Math.max(0, Number(newItemForm.stock) || 0),
       threshold: Math.max(1, Number(newItemForm.threshold) || 20),
       price: Math.max(0, Number(newItemForm.price) || 0),
+      ...(canViewProfit ? { cost_price: Math.max(0, Number(newItemForm.cost_price) || 0) } : {}),
       supplierName: newItemForm.supplierName.trim() || "Local Supplier",
     };
 
     if (getAccessToken()) {
       try {
         if (editingItem) {
+          let saved = fields;
           if (String(editingItem.id).length > 10) {
-            await inventoryUpdate(editingItem.id, fields);
+            const res = await inventoryUpdate(editingItem.id, fields);
+            if (res) saved = { ...fields, ...res };
           }
-          dispatch({ type: "UPDATE_INVENTORY_ITEM", id: editingItem.id, updates: fields });
+          dispatch({ type: "UPDATE_INVENTORY_ITEM", id: editingItem.id, updates: saved });
           showToast(`Updated "${fields.name}".`);
           setEditingItem(null);
           setAddModalOpen(false);
+          if (activeTab === "profitability") loadProfitability();
           return;
         }
         const created = await inventoryCreate(fields);
-        dispatch({ type: "ADD_INVENTORY_ITEM", ...fields, id: created.id, sku: created.sku });
+        dispatch({ type: "ADD_INVENTORY_ITEM", ...fields, ...created, id: created.id, sku: created.sku });
         showToast(`Added "${created.name}" (${created.sku}) to your inventory.`);
-        setNewItemForm({ name: "", category: "General", stock: 50, threshold: 20, price: 250, supplierName: "" });
+        setNewItemForm({ name: "", sku: "", category: "General", stock: 50, threshold: 20, price: 250, cost_price: 180, supplierName: "" });
         setAddModalOpen(false);
         return;
       } catch (err) {
@@ -96,7 +152,7 @@ export default function InventoryView({ showToast }) {
       ...fields,
     });
     showToast(`Added "${newItemForm.name.trim()}" to your inventory.`);
-    setNewItemForm({ name: "", category: "General", stock: 50, threshold: 20, price: 250, supplierName: "" });
+    setNewItemForm({ name: "", sku: "", category: "General", stock: 50, threshold: 20, price: 250, cost_price: 180, supplierName: "" });
     setAddModalOpen(false);
   };
 
@@ -240,12 +296,139 @@ export default function InventoryView({ showToast }) {
         </div>
       )}
 
-      {/* Main Inventory Table */}
+      {/* Tabs: Stock vs Product Profitability (Owner / Manager only) */}
+      {canViewProfit && (
+        <div style={{ display: "flex", gap: 6, background: C.bg, borderRadius: 10, padding: 4, width: "fit-content", marginBottom: 16 }}>
+          <button
+            className="vantage-focus"
+            onClick={() => setActiveTab("stock")}
+            style={{
+              padding: "7px 14px", borderRadius: 8, border: "none", fontSize: 12.5, fontWeight: 700, cursor: "pointer",
+              background: activeTab === "stock" ? "#fff" : "transparent",
+              color: activeTab === "stock" ? C.navy : C.inkFaint,
+            }}
+          >
+            <Package size={13} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+            Inventory Stock ({items.length})
+          </button>
+          <button
+            className="vantage-focus"
+            onClick={() => setActiveTab("profitability")}
+            style={{
+              padding: "7px 14px", borderRadius: 8, border: "none", fontSize: 12.5, fontWeight: 700, cursor: "pointer",
+              background: activeTab === "profitability" ? "#fff" : "transparent",
+              color: activeTab === "profitability" ? C.navy : C.inkFaint,
+            }}
+          >
+            <BarChart3 size={13} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+            Product Profitability
+          </button>
+        </div>
+      )}
+
+      {activeTab === "profitability" && canViewProfit ? (
+        <div style={{ marginBottom: 20 }}>
+          {profitReport?.summary && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, marginBottom: 16 }}>
+              {[
+                { label: "Total Revenue", val: `₨${Number(profitReport.summary.total_revenue || 0).toLocaleString()}`, color: C.navy },
+                { label: "Total Cost (COGS)", val: `₨${Number(profitReport.summary.total_cost || 0).toLocaleString()}`, color: C.inkSoft },
+                { label: "Total Profit", val: `₨${Number(profitReport.summary.total_profit || 0).toLocaleString()}`, color: (profitReport.summary.total_profit || 0) >= 0 ? "#0A7873" : C.coral },
+                { label: "Overall Margin", val: `${profitReport.summary.overall_margin ?? 0}%`, color: C.amberDeep },
+              ].map((kpi) => (
+                <Card key={kpi.label} style={{ padding: 14 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: C.inkFaint }}>{kpi.label}</div>
+                  <div className="font-mono" style={{ fontSize: 20, fontWeight: 800, color: kpi.color, marginTop: 4 }}>{kpi.val}</div>
+                </Card>
+              ))}
+            </div>
+          )}
+
+          <Card style={{ padding: 0, overflow: "hidden" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 16px", borderBottom: `1px solid ${C.line}`, flexWrap: "wrap", gap: 10 }}>
+              <div style={{ fontWeight: 700, fontSize: 14.5, color: C.navy }}>Product Profitability & Margins</div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <select
+                  value={profitCategory}
+                  onChange={(e) => setProfitCategory(e.target.value)}
+                  style={{ padding: "6px 10px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 12.5, background: "#fff" }}
+                >
+                  <option value="all">All Categories</option>
+                  {[...new Set(items.map((i) => i.category).filter(Boolean))].map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+                <select
+                  value={profitSort}
+                  onChange={(e) => setProfitSort(e.target.value)}
+                  style={{ padding: "6px 10px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 12.5, background: "#fff" }}
+                >
+                  <option value="total_profit:desc">Most Profitable</option>
+                  <option value="units_sold:desc">Highest Selling</option>
+                  <option value="profit_margin:desc">Highest Profit Margin</option>
+                  <option value="profit_margin:asc">Lowest Profit Margin</option>
+                  <option value="total_profit:asc">Lowest Profit</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ background: C.bg, textAlign: "left" }}>
+                    {["Product", "Purchase Price", "Selling Price", "Profit / Unit", "Margin %", "Units Sold", "Total Revenue", "Total Cost", "Total Profit"].map((h) => (
+                      <th key={h} style={{ padding: "10px 14px", color: C.inkFaint, fontWeight: 700, fontSize: 11.5 }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {profitLoading ? (
+                    <tr><td colSpan={9} style={{ padding: 24, textAlign: "center", color: C.inkFaint }}>Loading profitability metrics...</td></tr>
+                  ) : (profitReport?.products || []).length === 0 ? (
+                    <tr><td colSpan={9} style={{ padding: 24, textAlign: "center", color: C.inkFaint }}>No products found for profitability analysis.</td></tr>
+                  ) : (
+                    (profitReport?.products || []).map((p) => (
+                      <tr key={p.product_id} style={{ borderTop: `1px solid ${C.line}` }}>
+                        <td style={{ padding: "10px 14px" }}>
+                          <div style={{ fontWeight: 600, color: C.navy }}>{p.name}</div>
+                          <div style={{ fontSize: 11, color: C.inkFaint }}>{p.sku} · {p.category}</div>
+                        </td>
+                        <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.purchase_price).toLocaleString()}</td>
+                        <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.selling_price).toLocaleString()}</td>
+                        <td style={{ padding: "10px 14px", color: p.profit_per_unit >= 0 ? "#0A7873" : C.coral, fontWeight: 700 }} className="font-mono">
+                          ₨{Number(p.profit_per_unit).toLocaleString()}
+                        </td>
+                        <td style={{ padding: "10px 14px" }} className="font-mono">{p.profit_margin}%</td>
+                        <td style={{ padding: "10px 14px" }} className="font-mono">{p.units_sold}</td>
+                        <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.total_revenue).toLocaleString()}</td>
+                        <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.total_cost).toLocaleString()}</td>
+                        <td style={{ padding: "10px 14px", color: p.total_profit >= 0 ? "#0A7873" : C.coral, fontWeight: 800 }} className="font-mono">
+                          ₨{Number(p.total_profit).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+      ) : (
+      /* Main Inventory Table */
       <Card style={{ padding: 0, overflow: "hidden" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
           <thead>
             <tr style={{ background: C.bg, textAlign: "left" }}>
-              {["Product", "Primary Supplier", "Stock", "Reorder threshold", "Demand trend", "Status", "Actions"].map((h) => (
+              {[
+                "Product",
+                "Primary Supplier",
+                "Selling Price",
+                ...(canViewProfit ? ["Purchase Price", "Profit / Unit"] : []),
+                "Stock",
+                "Reorder threshold",
+                "Demand trend",
+                "Status",
+                "Actions",
+              ].map((h) => (
                 <th key={h} style={{ padding: "11px 16px", color: C.inkFaint, fontWeight: 700, fontSize: 12, textAlign: h === "Actions" ? "right" : "left" }}>{h}</th>
               ))}
             </tr>
@@ -253,7 +436,7 @@ export default function InventoryView({ showToast }) {
           <tbody>
             {items.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ padding: "48px 20px", textAlign: "center", color: C.inkSoft }}>
+                <td colSpan={canViewProfit ? 10 : 8} style={{ padding: "48px 20px", textAlign: "center", color: C.inkSoft }}>
                   <Package size={36} color={C.inkFaint} style={{ marginBottom: 12 }} />
                   <div style={{ fontWeight: 700, fontSize: 15, color: C.navy, marginBottom: 4 }}>
                     Your store inventory is empty
@@ -285,6 +468,21 @@ export default function InventoryView({ showToast }) {
                     <div style={{ fontSize: 13, fontWeight: 600, color: C.inkSoft }}>{i.supplierName}</div>
                     <div style={{ fontSize: 11, color: C.inkFaint }}>{i.supplierEmail}</div>
                   </td>
+                  <td style={{ padding: "12px 16px" }} className="font-mono">₨{Number(i.price || 0).toLocaleString()}</td>
+                  {canViewProfit && (() => {
+                    const cost = Number(i.cost_price || 0);
+                    const sell = Number(i.price || 0);
+                    const ppu = sell - cost;
+                    const margin = sell > 0 ? ((ppu / sell) * 100).toFixed(1) : "0.0";
+                    return (
+                      <>
+                        <td style={{ padding: "12px 16px" }} className="font-mono">₨{cost.toLocaleString()}</td>
+                        <td style={{ padding: "12px 16px", color: ppu >= 0 ? "#0A7873" : C.coral, fontWeight: 700 }} className="font-mono">
+                          ₨{ppu.toLocaleString()} <span style={{ fontSize: 11, fontWeight: 500, color: C.inkFaint }}>({margin}%)</span>
+                        </td>
+                      </>
+                    );
+                  })()}
                   <td style={{ padding: "12px 16px" }} className="font-mono">
                     <span style={{ fontWeight: 700, color: status !== "ok" ? C.coral : C.ink }}>{i.stock}</span>
                   </td>
@@ -327,6 +525,7 @@ export default function InventoryView({ showToast }) {
           </tbody>
         </table>
       </Card>
+      )}
 
       {/* Supplier Directory Quick Card */}
       <div style={{ marginTop: 20 }}>
@@ -407,6 +606,16 @@ export default function InventoryView({ showToast }) {
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 <div>
+                  <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 5 }}>Product SKU</label>
+                  <input
+                    type="text"
+                    placeholder="Auto-generated if blank"
+                    value={newItemForm.sku}
+                    onChange={(e) => setNewItemForm({ ...newItemForm, sku: e.target.value })}
+                    style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13.5 }}
+                  />
+                </div>
+                <div>
                   <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 5 }}>Category</label>
                   <input
                     type="text"
@@ -416,11 +625,29 @@ export default function InventoryView({ showToast }) {
                     style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13.5 }}
                   />
                 </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: canViewProfit ? "1fr 1fr" : "1fr", gap: 12 }}>
+                {canViewProfit && (
+                  <div>
+                    <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 5 }}>Purchase Price / Cost (₨)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="180"
+                      value={newItemForm.cost_price}
+                      onChange={(e) => setNewItemForm({ ...newItemForm, cost_price: e.target.value })}
+                      style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13.5 }}
+                    />
+                  </div>
+                )}
                 <div>
-                  <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 5 }}>Unit Price (₨)</label>
+                  <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 5 }}>Selling Price (₨)</label>
                   <input
                     type="number"
                     min="0"
+                    step="0.01"
                     placeholder="450"
                     value={newItemForm.price}
                     onChange={(e) => setNewItemForm({ ...newItemForm, price: e.target.value })}
@@ -428,6 +655,19 @@ export default function InventoryView({ showToast }) {
                   />
                 </div>
               </div>
+
+              {canViewProfit && (() => {
+                const sell = Number(newItemForm.price) || 0;
+                const cost = Number(newItemForm.cost_price) || 0;
+                const ppu = sell - cost;
+                const margin = sell > 0 ? ((ppu / sell) * 100).toFixed(1) : "0.0";
+                return (
+                  <div style={{ background: C.bg, padding: "8px 12px", borderRadius: 8, fontSize: 12, display: "flex", justifyContent: "space-between", color: C.inkSoft }}>
+                    <span>Profit / Unit: <strong style={{ color: ppu >= 0 ? "#0A7873" : C.coral }}>₨{ppu.toLocaleString()}</strong></span>
+                    <span>Margin: <strong>{margin}%</strong></span>
+                  </div>
+                );
+              })()}
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 <div>

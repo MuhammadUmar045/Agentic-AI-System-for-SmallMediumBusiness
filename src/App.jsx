@@ -31,7 +31,7 @@ import BusinessSetupView from "./components/account/BusinessSetupView.jsx";
 import ConnectionsView from "./components/account/ConnectionsView.jsx";
 import { Toast } from "./components/Primitives.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
-import { getAccessToken, getWorkspace, me, saveWorkspace, setAccessToken, signIn, signUp } from "./utils/api.js";
+import { getAccessToken, getWorkspace, inventoryList, me, saveWorkspace, setAccessToken, signIn, signUp } from "./utils/api.js";
 
 function AppShell() {
   const [stage, setStage] = useState("landing"); // landing | auth | app
@@ -63,19 +63,25 @@ function AppShell() {
         setRole(user.role);
         const allowedNav = ROLE_NAV[user.role] || ROLE_NAV.cashier || ["pos"];
         setActive(allowedNav[0]);
-        const workspace = await getWorkspace().catch(() => ({}));
+        const [workspace, liveInv] = await Promise.all([
+          getWorkspace().catch(() => ({})),
+          inventoryList().catch(() => null),
+        ]);
         if (cancelled) return;
         if (workspace?.state && Object.keys(workspace.state).length) {
-          dispatch({ type: "HYDRATE", payload: workspace.state });
-          savePersisted(workspace.state, bizId);
+          const synced = Array.isArray(liveInv) ? { ...workspace.state, inventory: liveInv } : workspace.state;
+          dispatch({ type: "HYDRATE", payload: synced });
+          savePersisted(synced, bizId);
         } else {
           const cached = loadPersisted(bizId);
           if (cached) {
-            dispatch({ type: "HYDRATE", payload: cached });
+            const synced = Array.isArray(liveInv) ? { ...cached, inventory: liveInv } : cached;
+            dispatch({ type: "HYDRATE", payload: synced });
           } else {
             const blank = createBlankStoreState(user.business, user.owner);
-            dispatch({ type: "HYDRATE", payload: blank });
-            savePersisted(blank, bizId);
+            const synced = Array.isArray(liveInv) ? { ...blank, inventory: liveInv } : blank;
+            dispatch({ type: "HYDRATE", payload: synced });
+            savePersisted(synced, bizId);
           }
         }
         setIsHydrated(true);
@@ -116,13 +122,18 @@ function AppShell() {
       await saveWorkspace(freshState).catch(() => {});
     } else {
       // Existing user sign in
-      const workspace = await getWorkspace().catch(() => ({}));
+      const [workspace, liveInv] = await Promise.all([
+        getWorkspace().catch(() => ({})),
+        inventoryList().catch(() => null),
+      ]);
       if (workspace?.state && Object.keys(workspace.state).length) {
-        dispatch({ type: "HYDRATE", payload: workspace.state });
-        savePersisted(workspace.state, bizId);
+        const synced = Array.isArray(liveInv) ? { ...workspace.state, inventory: liveInv } : workspace.state;
+        dispatch({ type: "HYDRATE", payload: synced });
+        savePersisted(synced, bizId);
       } else {
         const cached = loadPersisted(bizId);
-        const targetState = cached || createBlankStoreState(user.business, user.owner);
+        const baseState = cached || createBlankStoreState(user.business, user.owner);
+        const targetState = Array.isArray(liveInv) ? { ...baseState, inventory: liveInv } : baseState;
         dispatch({ type: "HYDRATE", payload: targetState });
         savePersisted(targetState, bizId);
       }

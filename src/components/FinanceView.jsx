@@ -1,14 +1,15 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
 } from "recharts";
 import {
   UploadCloud, FileDown, Sparkles, MessageCircle, Mail, DollarSign,
-  AlertCircle, Users, CheckCircle2, ChevronRight, Phone
+  AlertCircle, Users, CheckCircle2, ChevronRight, Phone, RefreshCw
 } from "lucide-react";
 import { C } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
 import { parseSimpleCsv, downloadTextFile } from "../utils/helpers.js";
+import { getAccessToken, financeGetOverview } from "../utils/api.js";
 import { Card, Btn, Badge, Trend, ConfirmDialog } from "./Primitives.jsx";
 import ViewWrap from "./ViewWrap.jsx";
 import DomainAgentDrawer from "./DomainAgentDrawer.jsx";
@@ -25,6 +26,29 @@ export default function FinanceView({ showToast }) {
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentInitialPrompt, setAgentInitialPrompt] = useState("");
   const [selectedCustomerDebit, setSelectedCustomerDebit] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
+  const [dateRange, setDateRange] = useState({ from_date: "", to_date: "" });
+
+  const loadOverview = useCallback(async () => {
+    if (!getAccessToken()) return;
+    setLoadingOverview(true);
+    try {
+      const data = await financeGetOverview({
+        from_date: dateRange.from_date || undefined,
+        to_date: dateRange.to_date || undefined,
+      });
+      setOverview(data);
+    } catch {
+      // Fallback gracefully to workspace derived metrics if offline
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, [dateRange.from_date, dateRange.to_date]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
 
   const decide = (id, status) => {
     if (status === "approved") dispatch({ type: "APPROVE_REC", id });
@@ -32,7 +56,16 @@ export default function FinanceView({ showToast }) {
     showToast(`Recommendation ${status}.`);
   };
 
-  const kpiDisplay = kpis.map((k) => k.key === "runway" ? { ...k, display: `${derived.runway.toFixed(1)} mo` } : k);
+  const kpiDisplay = overview
+    ? [
+        { key: "revenue", label: "Total Revenue", display: `₨${Number(overview.total_revenue || 0).toLocaleString()}`, trend: "up", delta: "Live Ledger" },
+        { key: "expenses", label: "Total Expenses", display: `₨${Number(overview.total_expenses || 0).toLocaleString()}`, trend: "down", delta: `${(overview.expense_breakdown || []).length} categories` },
+        { key: "gross", label: "Gross Profit", display: `₨${Number(overview.gross_profit || 0).toLocaleString()}`, trend: overview.gross_profit >= 0 ? "up" : "down", delta: "After COGS" },
+        { key: "profit", label: "Net Profit", display: `₨${Number(overview.net_profit || 0).toLocaleString()}`, trend: overview.net_profit >= 0 ? "up" : "down", delta: "Revenue - Expenses" },
+      ]
+    : kpis.map((k) => k.key === "runway" ? { ...k, display: `${derived.runway.toFixed(1)} mo` } : k);
+
+  const chartSeries = overview?.monthly_series?.length ? overview.monthly_series : series;
 
   const handleUpload = (e) => {
     const file = e.target.files?.[0];
@@ -88,10 +121,34 @@ export default function FinanceView({ showToast }) {
     <ViewWrap title="Finance Intelligence" subtitle="Profit & loss, forecasts, customer debits (Khata), and budget calls.">
       {/* Top action toolbar */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <input ref={fileInputRef} type="file" accept=".csv,.txt" style={{ display: "none" }} onChange={handleUpload} />
           <Btn variant="ghost" size="sm" onClick={() => fileInputRef.current?.click()}><UploadCloud size={14} /> Upload revenue CSV</Btn>
           <Btn variant="ghost" size="sm" onClick={exportCsv}><FileDown size={14} /> Export data</Btn>
+          {getAccessToken() && (
+            <>
+              <input
+                type="date"
+                title="From date"
+                value={dateRange.from_date}
+                onChange={(e) => setDateRange((d) => ({ ...d, from_date: e.target.value }))}
+                style={{ padding: "5px 8px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 12 }}
+              />
+              <input
+                type="date"
+                title="To date"
+                value={dateRange.to_date}
+                onChange={(e) => setDateRange((d) => ({ ...d, to_date: e.target.value }))}
+                style={{ padding: "5px 8px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 12 }}
+              />
+              {(dateRange.from_date || dateRange.to_date) && (
+                <Btn variant="ghost" size="sm" onClick={() => setDateRange({ from_date: "", to_date: "" })}>Clear Dates</Btn>
+              )}
+              <Btn variant="ghost" size="sm" onClick={loadOverview} disabled={loadingOverview}>
+                <RefreshCw size={13} /> {loadingOverview ? "Syncing..." : "Refresh"}
+              </Btn>
+            </>
+          )}
         </div>
 
         {/* Talk to Agent Button */}
@@ -145,23 +202,58 @@ export default function FinanceView({ showToast }) {
         ))}
       </div>
 
-      {/* Revenue & Forecast Chart */}
+      {/* Revenue, Expenses & Forecast Chart */}
       <Card style={{ marginTop: 18 }}>
-        <div style={{ fontWeight: 700, marginBottom: 4 }}>Revenue & 90-day forecast</div>
-        <div style={{ fontSize: 12.5, color: C.inkFaint, marginBottom: 8 }}>Solid line: actuals · dashed line: forecast (₨ thousands)</div>
-        <div style={{ height: 220 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 4 }}>
+          <div>
+            <div style={{ fontWeight: 700 }}>Revenue, Expenses & 90-day Forecast</div>
+            <div style={{ fontSize: 12.5, color: C.inkFaint, marginBottom: 8 }}>Solid lines: actual revenue & expenses · dashed lines: forecast from historical ledger</div>
+          </div>
+          {overview?.forecast && (
+            <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12 }}>
+              <span>Forecast Rev: <strong className="font-mono">₨{Number(overview.forecast.forecasted_revenue || 0).toLocaleString()}</strong></span>
+              <span>Forecast Exp: <strong className="font-mono" style={{ color: C.coral }}>₨{Number(overview.forecast.forecasted_expenses || 0).toLocaleString()}</strong></span>
+              <span>Forecast Gross: <strong className="font-mono">₨{Number(overview.forecast.forecasted_gross_profit || 0).toLocaleString()}</strong></span>
+              <span>Forecast Net: <strong className="font-mono" style={{ color: overview.forecast.forecasted_net_profit >= 0 ? "#0A7873" : C.coral }}>₨{Number(overview.forecast.forecasted_net_profit || 0).toLocaleString()}</strong></span>
+            </div>
+          )}
+        </div>
+        <div style={{ height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={series}>
+            <LineChart data={chartSeries}>
               <CartesianGrid stroke={C.line} vertical={false} />
               <XAxis dataKey="month" tick={{ fontSize: 12, fill: C.inkFaint }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fontSize: 12, fill: C.inkFaint }} axisLine={false} tickLine={false} />
               <Tooltip />
-              <Line type="monotone" dataKey="revenue" stroke={C.teal} strokeWidth={2.5} dot={{ r: 3 }} />
-              <Line type="monotone" dataKey="forecast" stroke={C.teal} strokeWidth={2.5} strokeDasharray="6 5" dot={{ r: 3 }} />
+              <Legend />
+              <Line type="monotone" name="Actual Revenue" dataKey="revenue" stroke={C.teal} strokeWidth={2.5} dot={{ r: 3 }} />
+              <Line type="monotone" name="Actual Expenses" dataKey="expenses" stroke={C.coral} strokeWidth={2.5} dot={{ r: 3 }} />
+              <Line type="monotone" name="Forecast Revenue" dataKey={overview ? "forecast_revenue" : "forecast"} stroke={C.teal} strokeWidth={2} strokeDasharray="6 5" dot={{ r: 3 }} />
+              {overview && (
+                <Line type="monotone" name="Forecast Expenses" dataKey="forecast_expenses" stroke={C.coral} strokeWidth={2} strokeDasharray="6 5" dot={{ r: 3 }} />
+              )}
             </LineChart>
           </ResponsiveContainer>
         </div>
       </Card>
+
+      {/* Expense Breakdown */}
+      {overview?.expense_breakdown?.length > 0 && (
+        <Card style={{ marginTop: 18 }}>
+          <div style={{ fontWeight: 700, marginBottom: 10 }}>Expense Breakdown by Category</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 10 }}>
+            {overview.expense_breakdown.map((eb) => (
+              <div key={eb.category} style={{ background: C.bg, padding: "10px 12px", borderRadius: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13, color: C.navy }}>{eb.category}</div>
+                  <div style={{ fontSize: 11, color: C.inkFaint }}>{eb.pct}% of expenses</div>
+                </div>
+                <div className="font-mono" style={{ fontWeight: 700, color: C.coral }}>₨{Number(eb.amount).toLocaleString()}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* CUSTOMER DEBITS & ACCOUNTS RECEIVABLE (KHATA) SECTION */}
       <div style={{ marginTop: 22 }}>

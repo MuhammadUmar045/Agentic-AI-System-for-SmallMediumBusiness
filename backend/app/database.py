@@ -747,10 +747,31 @@ class SupabaseAdapter:
         created_sale = sale_res[0] if sale_res and isinstance(sale_res, list) else sale_data
         sale_id = created_sale["id"]
 
-        # 2. Insert items
+        # 2. Snapshot cost_price for historical COGS accuracy & decrement stock
+        inv_items = await self.get_inventory_items(business_id)
+        cost_by_id = {str(x["id"]): float(x.get("cost_price") or 0.0) for x in inv_items}
+        stock_by_id = {str(x["id"]): int(x.get("stock") or 0) for x in inv_items}
         for it in items_data:
             it["sale_id"] = sale_id
-        await self._post("pos_sale_items", items_data)
+            pid = str(it.get("product_id") or "")
+            if it.get("cost_price") is None:
+                it["cost_price"] = cost_by_id.get(pid, 0.0)
+        try:
+            await self._post("pos_sale_items", items_data)
+        except Exception:
+            # Fallback if Supabase pos_sale_items table lacks cost_price column
+            stripped = [{k: v for k, v in it.items() if k != "cost_price"} for it in items_data]
+            await self._post("pos_sale_items", stripped)
+
+        for it in items_data:
+            pid = str(it.get("product_id") or "")
+            if pid and pid in stock_by_id:
+                new_qty = max(0, stock_by_id[pid] - abs(int(it.get("quantity", 1))))
+                try:
+                    await self.update_inventory_item(pid, business_id, {"stock": new_qty})
+                    stock_by_id[pid] = new_qty
+                except Exception:
+                    pass
 
         # 3. Insert ledger revenue entry
         ledger_entry = {
@@ -802,6 +823,17 @@ class SupabaseAdapter:
             }
             for o in orders
         ]
+
+    async def get_pos_sale_items(self, business_id: str) -> list[dict[str, Any]]:
+        try:
+            sales = await self._get("pos_sales", {"business_id": f"eq.{business_id}", "select": "id"})
+            sale_ids = [str(s["id"]) for s in sales if s.get("id")]
+            if not sale_ids:
+                return []
+            items = await self._get("pos_sale_items", {"sale_id": f"in.({','.join(sale_ids)})", "select": "*"})
+            return [dict(it) for it in items]
+        except Exception:
+            return []
 
     # Inventory & Suppliers
     async def get_suppliers(self, business_id: str) -> list[dict[str, Any]]:
@@ -877,7 +909,7 @@ class SupabaseAdapter:
             "name": data["name"],
             "category": data.get("category") or "General",
             "price": float(data.get("price") or 0.0),
-            "cost_price": float(data.get("cost_price") or data.get("price") or 0.0),
+            "cost_price": float(data["cost_price"] if data.get("cost_price") is not None else (data.get("price") or 0.0)),
             "stock": int(data.get("stock") or 0),
             "threshold": int(data.get("threshold") or 10),
             "unit": data.get("unit") or "units",
@@ -1433,6 +1465,7 @@ class SQLiteAdapter:
                 item_name TEXT NOT NULL,
                 quantity INTEGER NOT NULL,
                 unit_price REAL NOT NULL,
+                cost_price REAL DEFAULT 0.0,
                 subtotal REAL NOT NULL
             );
 
@@ -1499,6 +1532,7 @@ class SQLiteAdapter:
             "ALTER TABLE communication_drafts ADD COLUMN po_reference TEXT",
             "ALTER TABLE communication_drafts ADD COLUMN error_message TEXT",
             "ALTER TABLE communication_drafts ADD COLUMN sent_at TEXT",
+            "ALTER TABLE pos_sale_items ADD COLUMN cost_price REAL DEFAULT 0.0",
         ):
             try:
                 cur.execute(ddl)
@@ -2465,33 +2499,48 @@ class SQLiteAdapter:
             ),
         )
 
-        # 2. Sale Items
+        # 2. Sale Items (with historical cost_price snapshot) & stock decrement
         for it in items_data:
             item_id = str(uuid.uuid4())
+            pid = it.get("product_id")
+            unit_cost = it.get("cost_price")
+            if unit_cost is None and pid:
+                prod_row = conn.execute(
+                    "SELECT cost_price FROM products WHERE id = ? AND business_id = ?",
+                    (pid, business_id),
+                ).fetchone()
+                unit_cost = float(prod_row["cost_price"] or 0.0) if prod_row else 0.0
+            unit_cost = float(unit_cost or 0.0)
+            qty_sold = int(it["quantity"])
             conn.execute(
                 """
-                INSERT INTO pos_sale_items (id, sale_id, product_id, item_name, quantity, unit_price, subtotal)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO pos_sale_items (id, sale_id, product_id, item_name, quantity, unit_price, cost_price, subtotal)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item_id,
                     sale_id,
-                    it.get("product_id"),
+                    pid,
                     it["item_name"],
-                    int(it["quantity"]),
+                    qty_sold,
                     float(it["unit_price"]),
+                    unit_cost,
                     float(it["subtotal"]),
                 ),
             )
-            # 3. Stock history
-            if it.get("product_id"):
+            # 3. Stock history & decrement product stock
+            if pid:
+                conn.execute(
+                    "UPDATE products SET stock_units = MAX(0, stock_units - ?) WHERE id = ? AND business_id = ?",
+                    (abs(qty_sold), pid, business_id),
+                )
                 sh_id = str(uuid.uuid4())
                 conn.execute(
                     """
                     INSERT INTO stock_history (id, business_id, product_id, change_qty, new_stock, reason, reference_id, created_at)
                     VALUES (?, ?, ?, ?, 0, 'sale', ?, ?)
                     """,
-                    (sh_id, business_id, it["product_id"], -abs(int(it["quantity"])), inv_num, now),
+                    (sh_id, business_id, pid, -abs(qty_sold), inv_num, now),
                 )
 
         # 4. Ledger entry
@@ -2520,6 +2569,19 @@ class SQLiteAdapter:
         rows = conn.execute(
             "SELECT * FROM pos_sales WHERE business_id = ? ORDER BY created_at DESC LIMIT ?",
             (business_id, limit),
+        ).fetchall()
+        conn.close()
+        return [dict(r) for r in rows]
+
+    async def get_pos_sale_items(self, business_id: str) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute(
+            """
+            SELECT psi.* FROM pos_sale_items psi
+            INNER JOIN pos_sales ps ON ps.id = psi.sale_id
+            WHERE ps.business_id = ?
+            """,
+            (business_id,),
         ).fetchall()
         conn.close()
         return [dict(r) for r in rows]
@@ -2645,7 +2707,7 @@ class SQLiteAdapter:
                 sku,
                 data["name"],
                 data.get("category") or "General",
-                float(data.get("cost_price") or data.get("price") or 0.0),
+                float(data["cost_price"] if data.get("cost_price") is not None else (data.get("price") or 0.0)),
                 float(data.get("price") or 0.0),
                 int(data.get("stock") or 0),
                 int(data.get("threshold") or 10),
@@ -2667,7 +2729,7 @@ class SQLiteAdapter:
             "name": data["name"],
             "category": data.get("category") or "General",
             "price": float(data.get("price") or 0.0),
-            "cost_price": float(data.get("cost_price") or data.get("price") or 0.0),
+            "cost_price": float(data["cost_price"] if data.get("cost_price") is not None else (data.get("price") or 0.0)),
             "stock": int(data.get("stock") or 0),
             "threshold": int(data.get("threshold") or 10),
             "supplierName": data.get("supplierName") or "Local Supplier",

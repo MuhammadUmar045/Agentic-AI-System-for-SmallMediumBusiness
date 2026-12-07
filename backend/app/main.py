@@ -595,27 +595,60 @@ async def chat(
     if effective_role not in ROLE_DIRECTIVES:
         effective_role = "planner"
 
+    system_prompt_content = build_agent_instructions(
+        payload.workspace_state,
+        rag_context=rag_context,
+        agent_role=effective_role,
+        live_db_context=live_db_context,
+    )
+    chat_messages: list[dict[str, str]] = [
+        {"role": "system", "content": system_prompt_content},
+        *input_messages,
+    ]
+
     try:
-        response = await client.chat.completions.create(
-            model=config.openai_model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": build_agent_instructions(
-                        payload.workspace_state,
-                        rag_context=rag_context,
-                        agent_role=effective_role,
-                        live_db_context=live_db_context,
-                    ),
-                },
-                *input_messages,
-            ],
-            max_completion_tokens=800,
-            temperature=0.3,
-        )
-        raw_answer = response.choices[0].message.content.strip()
-        prompt_tokens = response.usage.prompt_tokens if response.usage else 0
-        completion_tokens = response.usage.completion_tokens if response.usage else 120
+        raw_parts: list[str] = []
+        prompt_tokens = 0
+        completion_tokens = 0
+        max_continuations = 3
+
+        for attempt in range(max_continuations + 1):
+            response = await client.chat.completions.create(
+                model=config.openai_model,
+                messages=chat_messages,
+                max_completion_tokens=4096,
+                temperature=0.3,
+            )
+            choice = response.choices[0]
+            chunk_text = (choice.message.content or "").strip()
+            if chunk_text:
+                # Avoid repeating overlapping tail/head on continuation
+                if raw_parts and len(chunk_text) > 20:
+                    prev_tail = raw_parts[-1][-120:]
+                    overlap_idx = prev_tail.find(chunk_text[:40])
+                    if overlap_idx != -1:
+                        overlap_len = len(prev_tail) - overlap_idx
+                        if chunk_text.startswith(prev_tail[overlap_idx:]):
+                            chunk_text = chunk_text[overlap_len:].lstrip()
+                raw_parts.append(chunk_text)
+
+            if response.usage:
+                prompt_tokens += int(response.usage.prompt_tokens or 0)
+                completion_tokens += int(response.usage.completion_tokens or 0)
+
+            finish_reason = getattr(choice, "finish_reason", None)
+            if finish_reason != "length" or not chunk_text:
+                break
+
+            chat_messages.append({"role": "assistant", "content": chunk_text})
+            chat_messages.append({
+                "role": "user",
+                "content": "Continue your previous response from the exact point where it stopped. Do not repeat any text already written.",
+            })
+
+        raw_answer = "\n".join(raw_parts).strip()
+        if completion_tokens == 0:
+            completion_tokens = 120
     except AuthenticationError as error:
         raise HTTPException(status_code=503, detail="OpenAI API key on the server is invalid or expired.") from error
     except RateLimitError as error:

@@ -5,7 +5,7 @@ const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000")
   .replace(/\/+$/, "")
   .replace(/\/api(?:\/v1)?$/i, "");
 const TOKEN_KEY = "vantage_access_token";
-const REQUEST_TIMEOUT_MS = 60000;
+const REQUEST_TIMEOUT_MS = 120000;
 
 export function getAccessToken() { return localStorage.getItem(TOKEN_KEY); }
 export function setAccessToken(token) {
@@ -203,6 +203,13 @@ export const financeImportCsv = (rows) => request("/api/finance/import", {
   body: JSON.stringify({ rows }),
 });
 export const financeGetMetrics = () => request("/api/finance/metrics");
+export const financeGetOverview = (params = {}) => {
+  const qs = new URLSearchParams();
+  if (params.from_date) qs.set("from_date", params.from_date);
+  if (params.to_date) qs.set("to_date", params.to_date);
+  const query = qs.toString();
+  return request(`/api/finance/overview${query ? `?${query}` : ""}`);
+};
 export const financeGetAnomalies = () => request("/api/finance/anomalies");
 export const financeTriggerAnomalies = () => request("/api/finance/anomalies/detect", {
   method: "POST",
@@ -302,6 +309,23 @@ export const accountUpdateConnections = (connections) => request("/api/account/c
   method: "PUT",
   body: JSON.stringify(connections),
 });
+export const accountGoogleStatus = () => request("/api/account/google/status");
+export const accountGoogleAuthUrl = () => request("/api/account/google/auth-url");
+export const accountGoogleDisconnect = () => request("/api/account/google/disconnect", { method: "POST" });
+export const accountGetAutoReorder = () => request("/api/account/settings/auto-reorder");
+export const accountSetAutoReorder = (enabled) => request("/api/account/settings/auto-reorder", {
+  method: "PUT",
+  body: JSON.stringify({ enabled: Boolean(enabled) }),
+});
+
+export const inventoryProfitability = (params = {}) => {
+  const qs = new URLSearchParams();
+  if (params.sort_by) qs.set("sort_by", params.sort_by);
+  if (params.order) qs.set("order", params.order);
+  if (params.category) qs.set("category", params.category);
+  const query = qs.toString();
+  return request(`/api/inventory/profitability${query ? `?${query}` : ""}`);
+};
 
 // ==================== POS ATOMIC CHECKOUT ====================
 export const posListSales = (limit = 100) => request(`/api/pos/sales?limit=${limit}`);

@@ -239,6 +239,129 @@ async def get_financial_metrics(
     }
 
 
+@router.get("/overview")
+async def get_finance_overview_and_forecast(
+    from_date: str | None = None,
+    to_date: str | None = None,
+    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager"])),
+    db=Depends(get_database),
+) -> dict[str, Any]:
+    """
+    Authoritative Finance Overview & Forecast computed from non-voided ledger_entries.
+    Includes Total Revenue, Total Expenses, Gross Profit, Net Profit, Expense Breakdown,
+    and historical-based Revenue/Expense/Profit Forecast.
+    """
+    business_id = await get_effective_business_id(token_payload)
+    entries = await db.get_ledger_entries(
+        business_id,
+        from_date=from_date,
+        to_date=to_date,
+        limit=1000,
+    )
+
+    total_revenue = 0.0
+    total_expenses = 0.0
+    cogs_expenses = 0.0
+    expense_by_cat: dict[str, float] = {}
+    monthly_map: dict[str, dict[str, float]] = {}
+
+    for e in entries:
+        if e.get("is_voided"):
+            continue
+        amt = float(e.get("amount") or 0.0)
+        etype = (e.get("entry_type") or "").lower()
+        cat = (e.get("category") or "Uncategorized").strip() or "Uncategorized"
+        d_str = str(e.get("entry_date") or "")[:10]
+        month_key = d_str[:7] if len(d_str) >= 7 else date.today().strftime("%Y-%m")
+
+        bucket = monthly_map.setdefault(month_key, {"revenue": 0.0, "expenses": 0.0})
+        if etype == "revenue":
+            total_revenue += amt
+            bucket["revenue"] += amt
+        elif etype == "expense":
+            total_expenses += amt
+            bucket["expenses"] += amt
+            expense_by_cat[cat] = expense_by_cat.get(cat, 0.0) + amt
+            if cat.lower() in ("cogs", "cost of goods sold", "inventory", "purchases", "stock"):
+                cogs_expenses += amt
+
+    gross_profit = round(total_revenue - cogs_expenses, 2)
+    net_profit = round(total_revenue - total_expenses, 2)
+
+    expense_breakdown = [
+        {
+            "category": cat,
+            "amount": round(val, 2),
+            "pct": round((val / total_expenses) * 100.0, 1) if total_expenses > 0 else 0.0,
+        }
+        for cat, val in sorted(expense_by_cat.items(), key=lambda kv: kv[1], reverse=True)
+    ]
+
+    sorted_months = sorted(monthly_map.keys())
+    monthly_series: list[dict[str, Any]] = []
+    for mk in sorted_months:
+        rev = round(monthly_map[mk]["revenue"], 2)
+        exp = round(monthly_map[mk]["expenses"], 2)
+        monthly_series.append({
+            "month": mk,
+            "revenue": rev,
+            "expenses": exp,
+            "net_profit": round(rev - exp, 2),
+            "forecast_revenue": None,
+            "forecast_expenses": None,
+        })
+
+    # Forecast next 3 months from actual historical monthly averages (never hardcoded)
+    recent_months = monthly_series[-3:] if monthly_series else []
+    avg_rev = round(sum(m["revenue"] for m in recent_months) / len(recent_months), 2) if recent_months else 0.0
+    avg_exp = round(sum(m["expenses"] for m in recent_months) / len(recent_months), 2) if recent_months else 0.0
+    cogs_ratio = (cogs_expenses / total_expenses) if total_expenses > 0 else 0.0
+
+    if monthly_series:
+        last_actual = monthly_series[-1]
+        last_actual["forecast_revenue"] = last_actual["revenue"]
+        last_actual["forecast_expenses"] = last_actual["expenses"]
+
+    forecast_rev_total = 0.0
+    forecast_exp_total = 0.0
+    base_dt = date.today().replace(day=1)
+    for i in range(1, 4):
+        # Advance i months
+        m_idx = (base_dt.month - 1 + i)
+        f_year = base_dt.year + (m_idx // 12)
+        f_month = (m_idx % 12) + 1
+        f_label = f"{f_year:04d}-{f_month:02d}"
+        f_rev = round(avg_rev, 2)
+        f_exp = round(avg_exp, 2)
+        forecast_rev_total += f_rev
+        forecast_exp_total += f_exp
+        monthly_series.append({
+            "month": f_label,
+            "revenue": None,
+            "expenses": None,
+            "net_profit": None,
+            "forecast_revenue": f_rev,
+            "forecast_expenses": f_exp,
+        })
+
+    f_cogs = round(forecast_exp_total * cogs_ratio, 2)
+    return {
+        "total_revenue": round(total_revenue, 2),
+        "total_expenses": round(total_expenses, 2),
+        "gross_profit": gross_profit,
+        "net_profit": net_profit,
+        "expense_breakdown": expense_breakdown,
+        "monthly_series": monthly_series,
+        "forecast": {
+            "months": 3,
+            "forecasted_revenue": round(forecast_rev_total, 2),
+            "forecasted_expenses": round(forecast_exp_total, 2),
+            "forecasted_gross_profit": round(forecast_rev_total - f_cogs, 2),
+            "forecasted_net_profit": round(forecast_rev_total - forecast_exp_total, 2),
+        },
+    }
+
+
 @router.get("/anomalies", response_model=list[FinancialAnomalyResponse])
 async def list_anomalies(
     token_payload: dict[str, Any] = Depends(require_role(["owner", "manager"])),

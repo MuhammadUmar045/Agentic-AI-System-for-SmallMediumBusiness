@@ -177,6 +177,12 @@ export function appReducer(state, action) {
     case "IMPORT_INVENTORY_ITEMS": {
       return { ...state, inventory: action.items.map(normalizeInventoryItem), activity: [logEntry("inventory", `Imported ${action.items.length} inventory rows from file.`), ...state.activity].slice(0, 40) };
     }
+    case "SET_INVENTORY": {
+      return {
+        ...state,
+        inventory: Array.isArray(action.items) ? action.items.map(normalizeInventoryItem) : [],
+      };
+    }
 
     case "ADD_DRAFT": {
       const nextId = Math.max(0, ...state.drafts.map((d) => d.id)) + 1;

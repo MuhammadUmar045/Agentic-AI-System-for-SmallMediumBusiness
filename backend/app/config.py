@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str = "noreply@vantage.app"
 
+    # Google OAuth2 / Gmail API settings
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
+    frontend_url: str = "http://localhost:5173"
+
     # WhatsApp Cloud API settings
     whatsapp_verify_token: str = "ai_coo_whatsapp_verify"
     whatsapp_app_secret: str = ""
@@ -76,6 +82,10 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_user and self.smtp_password)
+
+    @property
+    def google_oauth_configured(self) -> bool:
+        return bool(self.google_client_id.strip() and self.google_client_secret.strip())
 
 
 @lru_cache
