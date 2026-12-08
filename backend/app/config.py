@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     google_redirect_uri: str = ""
     frontend_url: str = "http://localhost:5173"
 
+    # Optional Platform Admin bootstrap credentials
+    platform_admin_email: str = ""
+    platform_admin_password: str = ""
+
     # WhatsApp Cloud API settings
     whatsapp_verify_token: str = "ai_coo_whatsapp_verify"
     whatsapp_app_secret: str = ""

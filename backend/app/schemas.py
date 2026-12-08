@@ -7,6 +7,7 @@ from pydantic import BaseModel, EmailStr, Field, model_validator
 # ==================== AUTH & USERS ====================
 
 FiveRole = Literal["owner", "manager", "hr_officer", "cashier", "staff"]
+AnyRole = Literal["owner", "manager", "hr_officer", "cashier", "staff", "admin"]
 UserStatus = Literal["pending_verification", "active", "locked", "suspended"]
 
 
@@ -58,7 +59,7 @@ class UserResponse(BaseModel):
     owner: str
     email: EmailStr
     phone_number: str | None = None
-    role: FiveRole
+    role: AnyRole
     status: UserStatus = "active"
     plan: str = "standard"
     owner_id: str | None = None
@@ -87,7 +88,7 @@ class TeamMemberResponse(BaseModel):
     owner: str
     email: EmailStr
     phone_number: str | None = None
-    role: FiveRole
+    role: AnyRole
     status: UserStatus = "active"
     plan: str = "standard"
     created_at: str | None = None

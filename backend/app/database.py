@@ -197,6 +197,23 @@ class SupabaseAdapter:
         res = await self._patch("businesses", {"id": f"eq.{business_id}"}, updates)
         return res[0] if res and isinstance(res, list) else None
 
+    async def list_all_businesses(self) -> list[dict[str, Any]]:
+        return await self._get("businesses", {"select": "*", "order": "created_at.desc"})
+
+    async def list_all_users_global(self) -> list[dict[str, Any]]:
+        return await self._get("users", {"select": "*", "order": "created_at.desc"})
+
+    async def list_all_subscriptions_global(self) -> list[dict[str, Any]]:
+        rows = await self._get("subscriptions", {"select": "*"})
+        return [self._normalize_subscription(r) for r in rows if r]
+
+    async def list_recent_audit_logs_global(self, limit: int = 50) -> list[dict[str, Any]]:
+        return await self._get("audit_logs", {"select": "*", "order": "created_at.desc", "limit": str(limit)})
+
+    async def update_user_by_id(self, user_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        res = await self._patch("users", {"id": f"eq.{user_id}"}, updates)
+        return res[0] if res and isinstance(res, list) else None
+
     # Subscriptions & AI Meter
     @staticmethod
     def _normalize_subscription(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1533,6 +1550,7 @@ class SQLiteAdapter:
             "ALTER TABLE communication_drafts ADD COLUMN error_message TEXT",
             "ALTER TABLE communication_drafts ADD COLUMN sent_at TEXT",
             "ALTER TABLE pos_sale_items ADD COLUMN cost_price REAL DEFAULT 0.0",
+            "ALTER TABLE businesses ADD COLUMN status TEXT DEFAULT 'active'",
         ):
             try:
                 cur.execute(ddl)
@@ -1729,6 +1747,46 @@ class SQLiteAdapter:
         conn.commit()
         conn.close()
         return await self.get_business(business_id)
+
+    async def list_all_businesses(self) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute("SELECT * FROM businesses ORDER BY created_at DESC").fetchall()
+        conn.close()
+        return [dict(r) for r in rows]
+
+    async def list_all_users_global(self) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute("SELECT * FROM users ORDER BY created_at DESC").fetchall()
+        conn.close()
+        return [dict(r) for r in rows]
+
+    async def list_all_subscriptions_global(self) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute("SELECT * FROM subscriptions").fetchall()
+        conn.close()
+        return [dict(r) for r in rows]
+
+    async def list_recent_audit_logs_global(self, limit: int = 50) -> list[dict[str, Any]]:
+        conn = self._get_conn()
+        rows = conn.execute("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        conn.close()
+        return [dict(r) for r in rows]
+
+    async def update_user_by_id(self, user_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        if not updates:
+            return None
+        conn = self._get_conn()
+        fields = []
+        vals = []
+        for k, v in updates.items():
+            fields.append(f"{k} = ?")
+            vals.append(v)
+        vals.append(user_id)
+        conn.execute(f"UPDATE users SET {', '.join(fields)} WHERE id = ?", vals)
+        conn.commit()
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        conn.close()
+        return dict(row) if row else None
 
     # Subscriptions & AI Usage
     async def get_subscription(self, business_id: str) -> dict[str, Any] | None:

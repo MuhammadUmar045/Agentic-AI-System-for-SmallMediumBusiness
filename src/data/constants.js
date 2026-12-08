@@ -71,6 +71,9 @@ export const NAV_ITEMS = {
   connections: { id: "connections", label: "Connections", icon: Wifi, group: "Account" },
   connectpos: { id: "connectpos", label: "Connect POS", icon: Link2, group: "Account" },
 
+  // Platform Admin Group
+  admin: { id: "admin", label: "Registered Businesses", icon: Building2, group: "Platform Admin" },
+
   // Compatibility aliases
   team: { id: "manage_roles", label: "Manage Roles", icon: ShieldCheck, group: "Account" },
 };
@@ -103,10 +106,7 @@ export const ROLE_NAV = {
     "profile"
   ],
   admin: [
-    "dashboard", "pos", "chat", "inventory", "communication", "analytics",
-    "finance", "transactions",
-    "hr_dashboard", "hr_employees", "hr_attendance", "hr_leave", "hr_payroll", "hr_policies",
-    "profile", "manage_roles", "business_setup", "billing", "connections", "connectpos"
+    "admin", "profile"
   ],
 };
 
@@ -129,7 +129,7 @@ export const ROLE_META = {
   hr_officer: { label: "HR Officer", desc: "Dedicated HR management — employee profiles, attendance logs, leave approvals, and payroll preparation." },
   cashier: { label: "Cashier Counter", desc: "Dedicated POS Counter & self-service clocking — scan items, process payments, personal attendance and payslips." },
   staff: { label: "Staff Member", desc: "Floor operations & self-service — inventory, customer messaging, personal attendance and leave requests." },
-  admin: { label: "System Administrator", desc: "System health, user administration, and global platform configuration." },
+  admin: { label: "Platform Admin", desc: "Platform oversight — view all registered businesses, manage plans & AI quotas, suspend/activate workspaces, and audit logs." },
 };
 
 /* ============================== SEED DATA ============================== */

@@ -13,6 +13,7 @@ from .config import Settings, get_settings
 from .csv_agent import map_and_normalize_csv
 from .database import get_database, lifespan
 from .routers.account import router as account_router
+from .routers.admin import router as admin_router
 from .routers.communications import router as communications_router
 from .routers.finance import router as finance_router
 from .routers.hr import router as hr_router
@@ -68,6 +69,7 @@ app.include_router(whatsapp_router)
 app.include_router(inventory_router)
 app.include_router(communications_router)
 app.include_router(reports_router)
+app.include_router(admin_router)
 
 
 def public_user(document: dict, business_name: str | None = None) -> UserResponse:
@@ -169,11 +171,16 @@ async def login(payload: LoginRequest, db=Depends(get_database)) -> AuthResponse
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Email or password is incorrect")
 
-    # Lockout check (FR-P.2, 5 failed attempts lock account)
+    # Lockout / suspension checks
     if user.get("status") == "locked":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is locked after 5 failed login attempts. Contact your store owner to unlock.",
+        )
+    if user.get("status") == "suspended":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account has been suspended. Contact your administrator.",
         )
 
     if not verify_password(payload.password, user["password_hash"]):
@@ -198,6 +205,13 @@ async def login(payload: LoginRequest, db=Depends(get_database)) -> AuthResponse
         await db.update_user(str(user["id"]), {"failed_login_count": 0})
 
     biz_id = str(user.get("business_id") or user.get("business") or user["id"])
+    if user.get("role") != "admin":
+        biz_rec = await db.get_business(biz_id)
+        if biz_rec and (biz_rec.get("status") or "").lower() == "suspended":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This business workspace has been suspended by the Platform Admin.",
+            )
     token = create_access_token(
         str(user["id"]),
         settings,

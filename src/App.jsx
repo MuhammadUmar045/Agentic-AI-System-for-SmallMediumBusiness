@@ -245,7 +245,7 @@ function AppShell() {
         {active === "connectpos" && <ConnectPOSView showToast={showToast} onNavigate={handleNavigate} />}
         {active === "billing" && <SubscriptionBillingView profile={profile} setProfile={setProfile} showToast={showToast} />}
         {active === "profile" && <ProfileView profile={profile} setProfile={setProfile} showToast={showToast} onNavigate={handleNavigate} role={role} />}
-        {active === "admin" && <AdminView />}
+        {active === "admin" && <AdminView showToast={showToast} />}
       </div>
       <Toast message={toast} />
       <OnboardingTour />

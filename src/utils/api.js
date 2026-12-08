@@ -334,6 +334,27 @@ export const posAtomicCheckout = (salePayload) => request("/api/pos/checkout", {
   body: JSON.stringify(salePayload),
 });
 
+// ==================== PLATFORM ADMIN ====================
+export const adminGetOverview = () => request("/api/admin/overview");
+export const adminGetBusinessUsers = (businessId) => request(`/api/admin/businesses/${businessId}/users`);
+export const adminUpdateBusinessStatus = (businessId, statusVal) => request(`/api/admin/businesses/${businessId}/status`, {
+  method: "PATCH",
+  body: JSON.stringify({ status: statusVal }),
+});
+export const adminUpdateBusinessPlan = (businessId, plan, aiQueryAllowance) => request(`/api/admin/businesses/${businessId}/plan`, {
+  method: "PATCH",
+  body: JSON.stringify({ plan, ...(aiQueryAllowance ? { ai_query_allowance: Number(aiQueryAllowance) } : {}) }),
+});
+export const adminUpdateUserStatus = (userId, statusVal) => request(`/api/admin/users/${userId}/status`, {
+  method: "PATCH",
+  body: JSON.stringify({ status: statusVal }),
+});
+export const adminUpdateUserRole = (userId, role) => request(`/api/admin/users/${userId}/role`, {
+  method: "PATCH",
+  body: JSON.stringify({ role }),
+});
+export const adminGetAuditLogs = (limit = 50) => request(`/api/admin/audit-logs?limit=${limit}`);
+
 // Legacy aliases for backward compatibility
 export const getTeamMembers = accountListRoles;
 export const addTeamMember = accountInviteRole;
