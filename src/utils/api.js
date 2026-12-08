@@ -259,6 +259,14 @@ export const accountGetBillingDetails = () => request("/api/account/billing/deta
 export const accountUpgradePlan = (targetPlan) => request(`/api/account/billing/upgrade?target_plan=${targetPlan}`, {
   method: "POST",
 });
+export const accountPolarCheckout = (targetPlan, billingCycle = "annual") => request("/api/account/billing/polar/checkout", {
+  method: "POST",
+  body: JSON.stringify({ target_plan: targetPlan, billing_cycle: billingCycle }),
+});
+export const accountPolarVerify = (checkoutId) => request("/api/account/billing/polar/verify", {
+  method: "POST",
+  body: JSON.stringify({ checkout_id: checkoutId }),
+});
 
 // ==================== INVENTORY & PROCUREMENT ====================
 export const inventoryList = () => request("/api/inventory/items");

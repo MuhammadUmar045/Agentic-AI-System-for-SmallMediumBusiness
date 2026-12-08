@@ -3,7 +3,7 @@ import { Check, Sparkles, Zap, ShieldCheck, AlertTriangle, RefreshCcw } from "lu
 import { C } from "../data/constants.js";
 import { Card, Btn } from "./Primitives.jsx";
 import ViewWrap from "./ViewWrap.jsx";
-import { accountGetBillingDetails, accountUpgradePlan } from "../utils/api.js";
+import { accountGetBillingDetails, accountPolarCheckout, accountPolarVerify } from "../utils/api.js";
 
 const PLANS = [
   {
@@ -55,18 +55,39 @@ export default function SubscriptionBillingView({ showToast, profile, setProfile
   }, []);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const polarStatus = params.get("polar_checkout");
+    const checkoutId = params.get("checkout_id");
+    if (polarStatus === "success" && checkoutId) {
+      window.history.replaceState({}, "", window.location.pathname);
+      accountPolarVerify(checkoutId)
+        .then((res) => {
+          showToast(`Polar.sh payment verified! Plan upgraded to ${String(res.plan || "").toUpperCase()}.`);
+          setProfile((prev) => ({ ...prev, plan: res.plan || prev.plan }));
+          loadBilling();
+        })
+        .catch((err) => {
+          showToast(err.message || "Failed to verify Polar.sh checkout.", "error");
+          loadBilling();
+        });
+      return;
+    }
     loadBilling();
-  }, [loadBilling]);
+  }, [loadBilling, setProfile, showToast]);
 
   const handleUpgrade = async (targetPlanId) => {
     try {
       setUpgrading(targetPlanId);
-      await accountUpgradePlan(targetPlanId);
-      showToast(`Subscription updated to ${targetPlanId.toUpperCase()}! Query allowance refreshed.`);
+      const res = await accountPolarCheckout(targetPlanId, annual ? "annual" : "monthly");
+      if (res?.mode === "polar_checkout" && res?.checkout_url) {
+        window.location.href = res.checkout_url;
+        return;
+      }
+      showToast(res?.message || `Subscription updated to ${targetPlanId.toUpperCase()}!`);
       setProfile((prev) => ({ ...prev, plan: targetPlanId }));
       loadBilling();
     } catch (err) {
-      showToast(err.message || "Failed to upgrade subscription plan.", "error");
+      showToast(err.message || "Failed to start Polar.sh checkout.", "error");
     } finally {
       setUpgrading(null);
     }
@@ -288,9 +309,20 @@ export default function SubscriptionBillingView({ showToast, profile, setProfile
         })}
       </div>
 
-      <div style={{ marginTop: 24, display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: C.inkLighter }}>
+      {billing && billing.polar_configured === false && (
+        <div style={{ marginTop: 18, padding: "12px 16px", borderRadius: 10, background: C.amberSoft, color: C.amberDeep, fontSize: 12.5, display: "flex", alignItems: "flex-start", gap: 8 }}>
+          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+          <div>
+            <strong>Polar.sh checkout configuration required for paid plans:</strong> Set{" "}
+            <code>{(billing.required_env_vars || ["POLAR_ACCESS_TOKEN", "POLAR_WEBHOOK_SECRET", "POLAR_PRODUCT_ID_PRO", "POLAR_PRODUCT_ID_ENTERPRISE"]).join(", ")}</code>{" "}
+            in your backend environment (Render / <code>backend/.env</code>).
+          </div>
+        </div>
+      )}
+
+      <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: C.inkLighter }}>
         <ShieldCheck size={16} />
-        <span>All plans include multi-tenant row-level data isolation and encrypted API communication.</span>
+        <span>Payments powered by <strong>Polar.sh</strong> with multi-tenant row-level isolation and webhook signature verification.</span>
       </div>
     </ViewWrap>
   );

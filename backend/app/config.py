@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     platform_admin_email: str = ""
     platform_admin_password: str = ""
 
+    # Polar.sh Billing & Subscriptions
+    polar_access_token: str = ""
+    polar_webhook_secret: str = ""
+    polar_sandbox: bool = False
+    polar_product_id_basic: str = ""
+    polar_product_id_pro: str = ""
+    polar_product_id_enterprise: str = ""
+
     # WhatsApp Cloud API settings
     whatsapp_verify_token: str = "ai_coo_whatsapp_verify"
     whatsapp_app_secret: str = ""
@@ -90,6 +98,17 @@ class Settings(BaseSettings):
     @property
     def google_oauth_configured(self) -> bool:
         return bool(self.google_client_id.strip() and self.google_client_secret.strip())
+
+    @property
+    def polar_configured(self) -> bool:
+        return bool(
+            self.polar_access_token.strip()
+            and (self.polar_product_id_pro.strip() or self.polar_product_id_enterprise.strip() or self.polar_product_id_basic.strip())
+        )
+
+    @property
+    def polar_api_base(self) -> str:
+        return "https://sandbox-api.polar.sh/v1" if self.polar_sandbox else "https://api.polar.sh/v1"
 
 
 @lru_cache

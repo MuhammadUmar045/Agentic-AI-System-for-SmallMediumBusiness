@@ -1,4 +1,8 @@
+import base64
 from datetime import UTC, datetime, timedelta
+import hashlib
+import hmac
+import json
 import logging
 import urllib.parse
 import uuid
@@ -351,6 +355,7 @@ async def get_billing_usage(
 @router.get("/billing/details")
 async def get_billing_details(
     token_payload: dict[str, Any] = Depends(require_role(["owner"])),
+    config: Settings = Depends(get_settings),
     db=Depends(get_database),
 ) -> dict[str, Any]:
     from ..services.quota import ensure_subscription_and_reset_if_needed
@@ -379,8 +384,51 @@ async def get_billing_details(
         "current_period_end": str(sub.get("current_period_end", "")),
         "agent_breakdown": agent_breakdown,
         "recent_logs": logs[:25],
-        "payment_provider_note": "Plan upgrades adjust quota immediately in this environment. Stripe/JazzCash live billing requires payment provider webhook configuration.",
+        "polar_configured": config.polar_configured,
+        "polar_sandbox": config.polar_sandbox,
+        "required_env_vars": [
+            "POLAR_ACCESS_TOKEN",
+            "POLAR_WEBHOOK_SECRET",
+            "POLAR_PRODUCT_ID_PRO",
+            "POLAR_PRODUCT_ID_ENTERPRISE",
+            "FRONTEND_URL",
+        ],
+        "payment_provider_note": (
+            "Polar.sh live billing is configured."
+            if config.polar_configured
+            else "Polar.sh requires POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET, and Polar Product IDs in backend environment."
+        ),
     }
+
+
+PLAN_ALLOWANCE_MAP = {
+    "basic": 200,
+    "free": 500,
+    "standard": 500,
+    "premium": 2000,
+    "pro": 2500,
+    "enterprise": 10000,
+}
+
+
+def _polar_product_id_for_plan(plan: str, config: Settings) -> str:
+    p = plan.lower().strip()
+    if p == "basic":
+        return config.polar_product_id_basic.strip()
+    if p in ("pro", "premium"):
+        return config.polar_product_id_pro.strip()
+    if p == "enterprise":
+        return config.polar_product_id_enterprise.strip()
+    return ""
+
+
+class PolarCheckoutRequest(BaseModel):
+    target_plan: str
+    billing_cycle: str = "annual"
+
+
+class PolarVerifyRequest(BaseModel):
+    checkout_id: str
 
 
 @router.post("/billing/upgrade")
@@ -390,15 +438,14 @@ async def upgrade_plan(
     db=Depends(get_database),
 ) -> dict[str, Any]:
     business_id = await get_effective_business_id(token_payload)
-    allowance_map = {"basic": 200, "standard": 500, "premium": 2000}
-    new_allowance = allowance_map.get(target_plan.lower(), 500)
+    plan_key = target_plan.lower().strip()
+    new_allowance = PLAN_ALLOWANCE_MAP.get(plan_key, 500)
 
-    # In production, this generates a Stripe/Polar checkout URL
     sub = await db.get_subscription(business_id)
     if sub:
         await db.update_subscription(
             business_id,
-            {"plan": target_plan.lower(), "ai_query_allowance": new_allowance},
+            {"plan": plan_key, "ai_query_allowance": new_allowance},
         )
 
     await db.record_audit_log(
@@ -406,16 +453,225 @@ async def upgrade_plan(
         user_id=token_payload.get("sub"),
         action="plan_upgrade_requested",
         entity_type="billing",
-        entity_id=target_plan,
+        entity_id=plan_key,
     )
 
     return {
         "ok": True,
-        "plan": target_plan,
+        "plan": plan_key,
         "ai_query_allowance": new_allowance,
-        "checkout_url": f"https://buy.stripe.com/test_ai_coo_{target_plan}",
-        "message": f"Upgraded to {target_plan.title()} plan ({new_allowance} AI queries/month).",
+        "checkout_url": f"https://polar.sh/checkout/{plan_key}",
+        "message": f"Upgraded to {plan_key.title()} plan ({new_allowance} AI queries/month).",
     }
+
+
+@router.post("/billing/polar/checkout")
+async def create_polar_checkout_session(
+    payload: PolarCheckoutRequest,
+    token_payload: dict[str, Any] = Depends(require_role(["owner"])),
+    config: Settings = Depends(get_settings),
+    db=Depends(get_database),
+) -> dict[str, Any]:
+    """Create a real Polar.sh Checkout Session for paid plans, or switch directly for the free Standard tier."""
+    business_id = await get_effective_business_id(token_payload)
+    plan_key = payload.target_plan.lower().strip()
+
+    if plan_key in ("standard", "free"):
+        new_allowance = PLAN_ALLOWANCE_MAP["standard"]
+        await db.update_subscription(business_id, {"plan": "standard", "ai_query_allowance": new_allowance, "status": "active"})
+        await db.record_audit_log(
+            business_id=business_id,
+            user_id=token_payload.get("sub"),
+            action="polar_plan_switched_standard",
+            entity_type="billing",
+            entity_id=business_id,
+        )
+        return {
+            "ok": True,
+            "mode": "free_tier",
+            "plan": "standard",
+            "ai_query_allowance": new_allowance,
+            "message": "Switched to Standard plan (500 AI queries/month).",
+        }
+
+    product_id = _polar_product_id_for_plan(plan_key, config)
+    if not config.polar_access_token.strip() or not product_id:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Polar.sh is not configured for this plan. Set POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET, "
+                "POLAR_PRODUCT_ID_PRO, and POLAR_PRODUCT_ID_ENTERPRISE in Render / backend/.env."
+            ),
+        )
+
+    user = await db.get_user_by_id(str(token_payload.get("sub") or ""))
+    customer_email = (user or {}).get("email") or None
+    frontend = (config.frontend_url or "http://localhost:5173").rstrip("/")
+    success_url = f"{frontend}/?polar_checkout=success&plan={urllib.parse.quote(plan_key)}&checkout_id={{CHECKOUT_ID}}"
+
+    checkout_body: dict[str, Any] = {
+        "products": [product_id],
+        "success_url": success_url,
+        "metadata": {
+            "business_id": business_id,
+            "user_id": str(token_payload.get("sub") or ""),
+            "target_plan": plan_key,
+            "billing_cycle": payload.billing_cycle,
+        },
+    }
+    if customer_email:
+        checkout_body["customer_email"] = customer_email
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                f"{config.polar_api_base}/checkouts/",
+                headers={
+                    "Authorization": f"Bearer {config.polar_access_token.strip()}",
+                    "Content-Type": "application/json",
+                },
+                json=checkout_body,
+            )
+        if resp.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=502,
+                detail=f"Polar.sh checkout creation failed ({resp.status_code}): {resp.text[:250]}",
+            )
+        data = resp.json()
+        return {
+            "ok": True,
+            "mode": "polar_checkout",
+            "checkout_id": data.get("id"),
+            "checkout_url": data.get("url"),
+            "plan": plan_key,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Polar checkout request failed")
+        raise HTTPException(status_code=502, detail=f"Polar.sh request failed: {exc}") from exc
+
+
+@router.post("/billing/polar/verify")
+async def verify_polar_checkout(
+    payload: PolarVerifyRequest,
+    token_payload: dict[str, Any] = Depends(require_role(["owner"])),
+    config: Settings = Depends(get_settings),
+    db=Depends(get_database),
+) -> dict[str, Any]:
+    """Verify a completed Polar.sh checkout session and activate the upgraded subscription."""
+    if not config.polar_access_token.strip():
+        raise HTTPException(status_code=400, detail="POLAR_ACCESS_TOKEN is not configured.")
+    business_id = await get_effective_business_id(token_payload)
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.get(
+            f"{config.polar_api_base}/checkouts/{payload.checkout_id}",
+            headers={"Authorization": f"Bearer {config.polar_access_token.strip()}"},
+        )
+    if resp.status_code != 200:
+        raise HTTPException(status_code=400, detail="Unable to verify Polar.sh checkout session.")
+
+    data = resp.json()
+    meta = data.get("metadata") or {}
+    if meta.get("business_id") and str(meta.get("business_id")) != business_id:
+        raise HTTPException(status_code=403, detail="Checkout session does not belong to this business.")
+
+    checkout_status = str(data.get("status") or "").lower()
+    if checkout_status not in ("confirmed", "succeeded"):
+        raise HTTPException(status_code=400, detail=f"Checkout is not completed yet (status={checkout_status}).")
+
+    plan_key = str(meta.get("target_plan") or "pro").lower().strip()
+    new_allowance = PLAN_ALLOWANCE_MAP.get(plan_key, 2500)
+    await db.update_subscription(
+        business_id,
+        {"plan": plan_key, "ai_query_allowance": new_allowance, "status": "active"},
+    )
+    await db.record_audit_log(
+        business_id=business_id,
+        user_id=token_payload.get("sub"),
+        action="polar_checkout_verified",
+        entity_type="billing",
+        entity_id=payload.checkout_id,
+        details={"plan": plan_key, "ai_query_allowance": new_allowance},
+    )
+    return {"ok": True, "plan": plan_key, "ai_query_allowance": new_allowance, "status": "active"}
+
+
+def _verify_standard_webhook_signature(raw_body: bytes, headers: Any, secret: str) -> bool:
+    """Verify Polar Standard Webhooks HMAC-SHA256 signature (`webhook-id`, `webhook-timestamp`, `webhook-signature`)."""
+    wh_id = headers.get("webhook-id") or ""
+    wh_ts = headers.get("webhook-timestamp") or ""
+    wh_sig = headers.get("webhook-signature") or ""
+    if not (wh_id and wh_ts and wh_sig and secret):
+        return False
+
+    secret_clean = secret.strip()
+    if secret_clean.startswith("whsec_"):
+        key_bytes = base64.b64decode(secret_clean[len("whsec_"):])
+    else:
+        key_bytes = secret_clean.encode("utf-8")
+
+    signed_payload = f"{wh_id}.{wh_ts}.".encode("utf-8") + raw_body
+    expected_b64 = base64.b64encode(hmac.new(key_bytes, signed_payload, hashlib.sha256).digest()).decode("ascii")
+
+    for part in wh_sig.split(" "):
+        if part.startswith("v1,"):
+            candidate = part[3:]
+            if hmac.compare_digest(candidate, expected_b64):
+                return True
+    return False
+
+
+@router.post("/billing/polar/webhook")
+async def polar_webhook_handler(
+    request: Request,
+    config: Settings = Depends(get_settings),
+    db=Depends(get_database),
+) -> dict[str, Any]:
+    raw_body = await request.body()
+    if config.polar_webhook_secret.strip():
+        if not _verify_standard_webhook_signature(raw_body, request.headers, config.polar_webhook_secret):
+            raise HTTPException(status_code=403, detail="Invalid Polar webhook signature.")
+
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON webhook payload.") from exc
+
+    ev_type = str(event.get("type") or "")
+    data = event.get("data") or {}
+    meta = data.get("metadata") or {}
+    business_id = str(meta.get("business_id") or "")
+
+    if not business_id:
+        return {"ok": True, "ignored": True, "reason": "No business_id in metadata"}
+
+    plan_key = str(meta.get("target_plan") or "pro").lower().strip()
+    new_allowance = PLAN_ALLOWANCE_MAP.get(plan_key, 2500)
+
+    if ev_type in ("order.paid", "subscription.active", "subscription.updated"):
+        sub_status = str(data.get("status") or "active").lower()
+        mapped_status = "suspended" if sub_status in ("canceled", "revoked", "past_due") else "active"
+        await db.update_subscription(
+            business_id,
+            {"plan": plan_key, "ai_query_allowance": new_allowance, "status": mapped_status},
+        )
+    elif ev_type in ("subscription.canceled", "subscription.revoked"):
+        await db.update_subscription(
+            business_id,
+            {"plan": "standard", "ai_query_allowance": PLAN_ALLOWANCE_MAP["standard"], "status": "active"},
+        )
+
+    await db.record_audit_log(
+        business_id=business_id,
+        user_id=None,
+        action=f"polar_webhook_{ev_type}",
+        entity_type="billing",
+        entity_id=str(data.get("id") or business_id),
+        details={"event_type": ev_type, "plan": plan_key},
+    )
+    return {"ok": True, "event_type": ev_type}
 
 
 # ==================== CONNECTIONS (WHATSAPP & SMTP) ====================
