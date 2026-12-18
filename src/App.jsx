@@ -226,7 +226,7 @@ function AppShell() {
         {active === "pos" && <POSView showToast={showToast} onNavigate={handleNavigate} ownerName={profile.owner} businessName={profile.business} role={role} />}
         {active === "finance" && <FinanceView showToast={showToast} />}
         {active === "transactions" && <TransactionsView showToast={showToast} />}
-        {active === "inventory" && <InventoryView showToast={showToast} />}
+        {active === "inventory" && <InventoryView showToast={showToast} role={role} />}
         {active === "communication" && <CommunicationView showToast={showToast} />}
         {active === "analytics" && <AnalyticsView showToast={showToast} />}
         

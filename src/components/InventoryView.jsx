@@ -12,11 +12,12 @@ import ViewWrap from "./ViewWrap.jsx";
 import DomainAgentDrawer from "./DomainAgentDrawer.jsx";
 import ReorderSupplierModal from "./ReorderSupplierModal.jsx";
 
-export default function InventoryView({ showToast }) {
+export default function InventoryView({ showToast, role }) {
   const { state, dispatch } = useAppState();
   const items = state.inventory;
   const suppliers = state.suppliers || [];
-  const canViewProfit = state.role === "owner" || state.role === "manager";
+  const effectiveRole = role || state.role;
+  const canViewProfit = effectiveRole === "owner" || effectiveRole === "manager";
   const lowCount = items.filter((i) => invStatus(i) !== "ok" && !i.reordered).length;
   const fileInputRef = useRef(null);
 
