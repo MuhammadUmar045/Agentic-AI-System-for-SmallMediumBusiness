@@ -101,6 +101,42 @@ async def list_inventory_items(
     business_id = await _biz_id(token_payload)
     role = token_payload.get("role")
     items = await db.get_inventory_items(business_id)
+    if not items:
+        # Reconcile legacy workspace-only inventory items into the authoritative DB table once
+        try:
+            ws = await db.get_workspace(business_id)
+            ws_inv = ((ws or {}).get("state") or {}).get("inventory") or []
+            if isinstance(ws_inv, list) and ws_inv:
+                seen_names: set[str] = set()
+                seen_skus: set[str] = set()
+                for row in ws_inv:
+                    if not isinstance(row, dict):
+                        continue
+                    cname = str(row.get("name") or "").strip()
+                    csku = str(row.get("sku") or "").strip()
+                    if not cname or cname.lower() in seen_names:
+                        continue
+                    if csku and csku.lower() in seen_skus:
+                        csku = f"SKU-{uuid.uuid4().hex[:6].upper()}"
+                    seen_names.add(cname.lower())
+                    if csku:
+                        seen_skus.add(csku.lower())
+                    await db.create_inventory_item({
+                        "business_id": business_id,
+                        "name": cname,
+                        "sku": csku or f"SKU-{uuid.uuid4().hex[:6].upper()}",
+                        "category": str(row.get("category") or "General"),
+                        "stock": max(0, int(row.get("stock") or 0)),
+                        "price": max(0.0, float(row.get("price") or 0.0)),
+                        "cost_price": max(0.0, float(row.get("cost_price") if row.get("cost_price") is not None else 0.0)),
+                        "threshold": max(1, int(row.get("threshold") or 20)),
+                        "supplierName": str(row.get("supplierName") or "Local Supplier"),
+                        "supplierEmail": str(row.get("supplierEmail") or ""),
+                        "supplierPhone": str(row.get("supplierPhone") or ""),
+                    })
+                items = await db.get_inventory_items(business_id)
+        except Exception as exc:
+            logger.warning("Workspace inventory reconciliation skipped for %s: %s", business_id, exc)
     return [_sanitize_item_for_role(it, role) for it in items]
 
 

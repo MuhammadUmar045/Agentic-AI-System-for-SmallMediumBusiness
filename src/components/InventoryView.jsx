@@ -3,7 +3,7 @@ import {
   UploadCloud, FileDown, TrendingUp, TrendingDown, MinusCircle, AlertTriangle,
   Sparkles, Package, Mail, MessageCircle, Truck, Plus, X, Pencil, Trash2, BarChart3
 } from "lucide-react";
-import { C } from "../data/constants.js";
+import { C, INITIAL_INVENTORY } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
 import { invStatus, parseSimpleCsv, mapInventoryCsv, downloadTextFile } from "../utils/helpers.js";
 import { agentMapCsv, getAccessToken, inventoryList, inventoryCreate, inventoryUpdate, inventoryDelete, inventoryProfitability } from "../utils/api.js";
@@ -156,6 +156,43 @@ export default function InventoryView({ showToast }) {
     setAddModalOpen(false);
   };
 
+  const persistImportedRows = async (rowsToSave) => {
+    if (!getAccessToken()) {
+      dispatch({ type: "IMPORT_INVENTORY_ITEMS", items: rowsToSave });
+      return;
+    }
+    for (const row of rowsToSave) {
+      if (!row?.name) continue;
+      try {
+        await inventoryCreate({
+          name: String(row.name).trim(),
+          ...(row.sku ? { sku: String(row.sku).trim() } : {}),
+          category: String(row.category || "General").trim() || "General",
+          stock: Math.max(0, Number(row.stock) || 0),
+          threshold: Math.max(1, Number(row.threshold) || 20),
+          price: Math.max(0, Number(row.price) || 0),
+          cost_price: Math.max(0, Number(row.cost_price ?? 0) || 0),
+          supplierName: String(row.supplierName || "Local Supplier").trim() || "Local Supplier",
+        });
+      } catch {
+        // Ignore duplicate/conflict rows
+      }
+    }
+    const fresh = await inventoryList().catch(() => null);
+    if (Array.isArray(fresh)) {
+      dispatch({ type: "SET_INVENTORY", items: fresh });
+    }
+  };
+
+  const handleLoadSampleProducts = async () => {
+    if (!getAccessToken()) {
+      dispatch({ type: "LOAD_DEMO_DATA" });
+      return;
+    }
+    await persistImportedRows(INITIAL_INVENTORY);
+    showToast("Sample products saved to your database inventory.");
+  };
+
   const handleUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -165,7 +202,7 @@ export default function InventoryView({ showToast }) {
       try {
         const mapped = await agentMapCsv("inventory", csvText);
         if (Array.isArray(mapped?.normalized_rows) && mapped.normalized_rows.length > 0) {
-          dispatch({ type: "IMPORT_INVENTORY_ITEMS", items: mapped.normalized_rows });
+          await persistImportedRows(mapped.normalized_rows);
           showToast(`Imported ${mapped.normalized_rows.length} product(s). ${mapped.notes || ""}`);
           return;
         }
@@ -180,7 +217,7 @@ export default function InventoryView({ showToast }) {
           showToast("Couldn't detect any products in that file.");
           return;
         }
-        dispatch({ type: "IMPORT_INVENTORY_ITEMS", items });
+        await persistImportedRows(items);
         const matched = Object.entries(mapping).map(([field, col]) => `${field}←${col}`).join(", ");
         showToast(`Imported ${items.length} product${items.length === 1 ? "" : "s"}. Matched: ${matched}`);
       } catch { showToast("Couldn't parse that CSV. Check its headers and quoted fields."); }
@@ -448,7 +485,7 @@ export default function InventoryView({ showToast }) {
                     <Btn variant="primary" size="sm" onClick={openAddProduct}>
                       <Plus size={14} /> Add Product
                     </Btn>
-                    <Btn variant="ghost" size="sm" onClick={() => dispatch({ type: "LOAD_DEMO_DATA" })}>
+                    <Btn variant="ghost" size="sm" onClick={handleLoadSampleProducts}>
                       <Sparkles size={14} /> Load Sample Products
                     </Btn>
                   </div>
