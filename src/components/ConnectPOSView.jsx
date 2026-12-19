@@ -1,66 +1,68 @@
-import React, { useEffect, useRef } from "react";
-import { Download, Wifi, Laptop2, Link2, RotateCw, Store } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Wifi, WifiOff, Laptop2, RotateCw, Store } from "lucide-react";
 import { C } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
-import { Card, Btn, Trend } from "./Primitives.jsx";
+import { getAccessToken, posListSales } from "../utils/api.js";
+import { Card, Btn } from "./Primitives.jsx";
 import ViewWrap from "./ViewWrap.jsx";
 
+const SYNC_INTERVAL_MS = 15000;
+
+// Shows sales actually recorded by the Counter Register (POST /api/pos/checkout),
+// pulled from the backend. Nothing here is simulated.
 export default function ConnectPOSView({ showToast, onNavigate }) {
-  const { state, dispatch, derived } = useAppState();
-  const { status, lastSync, sales } = state.pos;
-  const intervalRef = useRef(null);
+  const { state, dispatch } = useAppState();
+  const { status, lastSync, sales = [], error } = state.pos;
+  const [syncing, setSyncing] = useState(false);
+  const busyRef = useRef(false);
+  const signedIn = Boolean(getAccessToken());
 
-  const connect = () => {
-    dispatch({ type: "POS_SET_STATUS", status: "connecting" });
-    setTimeout(() => dispatch({ type: "POS_SET_STATUS", status: "syncing" }), 900);
-    setTimeout(() => { dispatch({ type: "POS_CONNECTED" }); showToast("POS connected — sales will sync automatically."); }, 2100);
-  };
-  const disconnect = () => { dispatch({ type: "POS_DISCONNECT" }); showToast("POS disconnected."); };
-
-  useEffect(() => {
-    if (status === "connecting" || status === "syncing") {
-      const timer = setTimeout(() => {
-        dispatch({ type: "POS_CONNECTED" });
-      }, 1500);
-      return () => clearTimeout(timer);
+  const sync = useCallback(async (manual = false) => {
+    if (!getAccessToken() || busyRef.current) return;
+    busyRef.current = true;
+    setSyncing(true);
+    try {
+      const rows = await posListSales(100);
+      dispatch({ type: "POS_SYNCED", sales: Array.isArray(rows) ? rows : [] });
+      if (manual) showToast(`POS synced — ${Array.isArray(rows) ? rows.length : 0} sale(s) on record.`);
+    } catch (err) {
+      dispatch({ type: "POS_SYNC_ERROR", error: err?.message });
+      if (manual) showToast(err?.message || "Couldn't sync POS sales.");
+    } finally {
+      busyRef.current = false;
+      setSyncing(false);
     }
-    return undefined;
-  }, [status, dispatch]);
+  }, [dispatch, showToast]);
 
   useEffect(() => {
-    if (status !== "connected") return;
-    intervalRef.current = setInterval(() => {
-      const items = 1 + Math.floor(Math.random() * 6);
-      const total = items * (150 + Math.floor(Math.random() * 500));
-      const sale = {
-        invoice: `INV-2026-${4800 + Math.floor(Math.random() * 900)}`,
-        items, total, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      };
-      dispatch({ type: "POS_NEW_SALE", sale });
-    }, 15000);
-    return () => clearInterval(intervalRef.current);
-  }, [status, dispatch]);
+    if (!signedIn) return undefined;
+    sync();
+    const timer = setInterval(() => sync(), SYNC_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [signedIn, sync]);
+
+  const today = new Date().toDateString();
+  const todaysSales = sales.filter((s) => s.created_at && new Date(s.created_at).toDateString() === today);
+  const todaysTotal = todaysSales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+  const connected = signedIn && status === "connected";
+  const failed = signedIn && status === "error";
 
   return (
-    <ViewWrap title="Connect POS" subtitle="Ring up sales offline on the Vantage POS app, and they land here the moment you're back online.">
+    <ViewWrap title="Connect POS" subtitle="Sales rung up on the Counter Register sync here and into Finance and Analytics automatically.">
       <Card style={{ background: C.navyDeep, border: "none", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
         <div>
-          <div style={{ color: C.amber, fontSize: 12, fontWeight: 700, letterSpacing: .4, textTransform: "uppercase", marginBottom: 8 }}>Vantage POS · desktop app</div>
-          <div className="font-display" style={{ color: "#fff", fontSize: 20, fontWeight: 600, marginBottom: 6 }}>Sell even when the internet doesn't cooperate.</div>
-          <div style={{ color: "rgba(255,255,255,.65)", fontSize: 13.5, maxWidth: 420 }}>
-            Install Vantage POS on your counter device, sign in with this same business account, and every
-            sale pushes straight into your Finance and Analytics workspace once you're connected.
+          <div style={{ color: C.amber, fontSize: 12, fontWeight: 700, letterSpacing: .4, textTransform: "uppercase", marginBottom: 8 }}>Vantage POS · Counter Register</div>
+          <div className="font-display" style={{ color: "#fff", fontSize: 20, fontWeight: 600, marginBottom: 6 }}>Ring up sales from any browser on your counter device.</div>
+          <div style={{ color: "rgba(255,255,255,.65)", fontSize: 13.5, maxWidth: 440 }}>
+            Open the Counter Register on the device at your till and sign in with this business account.
+            Every completed sale updates stock, the ledger and this page.
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, flexShrink: 0 }}>
-          {onNavigate && (
-            <Btn variant="amber" onClick={() => onNavigate("pos")}>
-              <Store size={14} /> Open Counter Register (POS)
-            </Btn>
-          )}
-          <Btn variant="ghostLight" onClick={() => showToast("Download started for Windows (demo).")}><Download size={14} /> Windows App</Btn>
-          <Btn variant="ghostLight" onClick={() => showToast("Download started for macOS (demo).")}><Download size={14} /> macOS App</Btn>
-        </div>
+        {onNavigate && (
+          <Btn variant="amber" onClick={() => onNavigate("pos")}>
+            <Store size={14} /> Open Counter Register (POS)
+          </Btn>
+        )}
       </Card>
 
       <Card style={{ marginTop: 16 }}>
@@ -68,59 +70,65 @@ export default function ConnectPOSView({ showToast, onNavigate }) {
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <div style={{
               width: 42, height: 42, borderRadius: 11, display: "flex", alignItems: "center", justifyContent: "center",
-              background: status === "connected" ? C.tealSoft : C.bg,
+              background: connected ? C.tealSoft : C.bg,
             }}>
-              {status === "connected" ? <Wifi size={19} color="#0A7873" /> : <Laptop2 size={19} color={C.inkFaint} />}
+              {connected ? <Wifi size={19} color="#0A7873" /> : failed ? <WifiOff size={19} color={C.coral} /> : <Laptop2 size={19} color={C.inkFaint} />}
             </div>
             <div>
               <div style={{ fontWeight: 700, fontSize: 14.5 }}>
-                {status === "disconnected" && "Not connected"}
-                {status === "connecting" && "Connecting to your POS device…"}
-                {status === "syncing" && "Pulling today's sales…"}
-                {status === "connected" && "Connected — Front Counter (Windows 11)"}
+                {!signedIn && "Sign in to sync POS sales"}
+                {signedIn && !connected && !failed && "Connecting to the POS service…"}
+                {connected && "Connected — syncing sales from the Counter Register"}
+                {failed && "Can't reach the POS service"}
               </div>
-              <div style={{ fontSize: 12.5, color: C.inkFaint, marginTop: 2 }}>
-                {status === "disconnected" && "Sign in with the same email and password you use for Vantage."}
-                {(status === "connecting" || status === "syncing") && "This only takes a moment."}
-                {status === "connected" && `Last synced: ${lastSync ? new Date(lastSync).toLocaleTimeString() : "—"} · new sales sync automatically`}
+              <div style={{ fontSize: 12.5, color: failed ? C.coral : C.inkFaint, marginTop: 2 }}>
+                {connected && `Last synced: ${lastSync ? new Date(lastSync).toLocaleTimeString() : "—"} · refreshes every ${SYNC_INTERVAL_MS / 1000}s`}
+                {failed && (error || "Check your connection and try again.")}
               </div>
             </div>
           </div>
-          {status === "disconnected" && <Btn variant="primary" onClick={connect}><Link2 size={14} /> I've installed it — Connect now</Btn>}
-          {(status === "connecting" || status === "syncing") && <RotateCw size={18} className="spin" color={C.inkFaint} />}
-          {status === "connected" && <Btn variant="danger" size="sm" onClick={disconnect}>Disconnect</Btn>}
+          {signedIn && (
+            <Btn variant="ghost" size="sm" onClick={() => sync(true)} disabled={syncing}>
+              <RotateCw size={14} className={syncing ? "spin" : ""} /> {syncing ? "Syncing…" : "Sync now"}
+            </Btn>
+          )}
         </div>
       </Card>
 
-      {status === "connected" && (
+      {connected && (
         <div className="anim-in">
           <div className="vantage-grid-3" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14, marginTop: 16 }}>
             <Card style={{ padding: 16 }}>
               <div style={{ fontSize: 12.5, color: C.inkFaint, fontWeight: 600 }}>Today's POS sales</div>
-              <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, margin: "6px 0" }}>₨{derived.todaysPosTotal.toLocaleString()}</div>
-              <Trend dir="up" delta="synced live" />
+              <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, margin: "6px 0" }}>₨{todaysTotal.toLocaleString()}</div>
             </Card>
             <Card style={{ padding: 16 }}>
               <div style={{ fontSize: 12.5, color: C.inkFaint, fontWeight: 600 }}>Transactions today</div>
-              <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, margin: "6px 0" }}>{sales.length}</div>
-              <Trend dir="up" delta="auto-updating" />
+              <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, margin: "6px 0" }}>{todaysSales.length}</div>
             </Card>
             <Card style={{ padding: 16 }}>
-              <div style={{ fontSize: 12.5, color: C.inkFaint, fontWeight: 600 }}>Sync status</div>
-              <div style={{ fontSize: 20, fontWeight: 700, margin: "6px 0", color: "#0A7873" }}>Up to date</div>
-              <span style={{ fontSize: 12, color: C.inkFaint }}>New sales appear here roughly every 15s (demo)</span>
+              <div style={{ fontSize: 12.5, color: C.inkFaint, fontWeight: 600 }}>Sales on record</div>
+              <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, margin: "6px 0" }}>{sales.length}</div>
             </Card>
           </div>
 
           <div style={{ marginTop: 18 }}>
-            <div style={{ fontWeight: 700, marginBottom: 8 }}>Recently synced from POS</div>
+            <div style={{ fontWeight: 700, marginBottom: 8 }}>Recent sales from the Counter Register</div>
             <Card style={{ padding: 0, overflow: "hidden" }}>
-              {sales.map((s, i) => (
-                <div key={s.invoice + i} className={i === 0 ? "anim-in" : ""} style={{ display: "flex", justifyContent: "space-between", padding: "11px 16px", borderTop: i ? `1px solid ${C.line}` : "none", fontSize: 13.5, flexWrap: "wrap", gap: 6 }}>
-                  <span className="font-mono">{s.invoice}</span>
-                  <span style={{ color: C.inkSoft }}>{s.items} items</span>
-                  <span style={{ color: C.inkFaint }}>{s.time}</span>
-                  <span className="font-mono" style={{ fontWeight: 700 }}>₨{s.total}</span>
+              {sales.length === 0 ? (
+                <div style={{ padding: 20, textAlign: "center", color: C.inkFaint, fontSize: 13.5 }}>
+                  No sales yet. Complete a sale on the Counter Register and it will appear here.
+                </div>
+              ) : sales.slice(0, 50).map((s, i) => (
+                <div key={s.id || s.invoice_number || i} style={{ display: "flex", justifyContent: "space-between", padding: "11px 16px", borderTop: i ? `1px solid ${C.line}` : "none", fontSize: 13.5, flexWrap: "wrap", gap: 6 }}>
+                  <span className="font-mono">{s.invoice_number || s.invoice || "—"}</span>
+                  {/* Rows come from the server (snake_case) or, before the first sync, from sales
+                      the Counter Register stored locally (camelCase, items as an array). Only
+                      render strings here: rendering a raw object crashes the whole app. */}
+                  <span style={{ color: C.inkSoft }}>{String(s.customer_name || s.customer || "Walk-in Customer")}</span>
+                  <span style={{ color: C.inkFaint, textTransform: "capitalize" }}>{String(s.payment_method || s.paymentMethod || "")}</span>
+                  <span style={{ color: C.inkFaint }}>{s.created_at ? new Date(s.created_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : [s.date, s.time].filter(Boolean).join(" ")}</span>
+                  <span className="font-mono" style={{ fontWeight: 700 }}>₨{Number(s.total || 0).toLocaleString()}</span>
                 </div>
               ))}
             </Card>

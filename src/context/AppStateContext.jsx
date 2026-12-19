@@ -286,6 +286,15 @@ export function appReducer(state, action) {
       return { ...state, pos: { ...state.pos, status: "connected", lastSync: new Date().toISOString() }, activity: [logEntry("inventory", "Vantage POS connected — sales will sync automatically."), ...state.activity].slice(0, 40) };
     case "POS_DISCONNECT":
       return { ...state, pos: { ...state.pos, status: "disconnected", lastSync: null } };
+    case "POS_SYNCED": {
+      // Replace POS sales with what the backend actually recorded.
+      return {
+        ...state,
+        pos: { ...state.pos, status: "connected", error: null, sales: Array.isArray(action.sales) ? action.sales : [], lastSync: new Date().toISOString() },
+      };
+    }
+    case "POS_SYNC_ERROR":
+      return { ...state, pos: { ...state.pos, status: "error", error: action.error || "Couldn't reach the server." } };
     case "POS_NEW_SALE": {
       return { ...state, pos: { ...state.pos, sales: [action.sale, ...state.pos.sales].slice(0, 50), lastSync: new Date().toISOString() } };
     }

@@ -804,33 +804,47 @@ class SupabaseAdapter:
         }
         await self._post("ledger_entries", ledger_entry)
 
-        # 4. Write stock history
+        # 4. Write stock history (audit trail only: the sale, line items, stock and
+        # ledger are already saved, so a schema mismatch here must not fail checkout)
         for it in items_data:
             if it.get("product_id"):
+                pid = str(it["product_id"])
+                qty = abs(int(it.get("quantity", 1)))
+                new_stock = stock_by_id.get(pid, 0)
                 sh = {
                     "id": str(uuid.uuid4()),
                     "business_id": business_id,
                     "product_id": it["product_id"],
-                    "change_qty": -abs(it.get("quantity", 1)),
-                    "new_stock": 0,  # relative decrement
+                    "change_qty": -qty,
+                    "new_stock": new_stock,
+                    # Legacy column names used by older Supabase schemas
+                    "quantity_change": -qty,
+                    "previous_quantity": new_stock + qty,
+                    "new_quantity": new_stock,
+                    "change_type": "sale",
                     "reason": "sale",
                     "reference_id": sale_data.get("invoice_number"),
                     "created_at": datetime.now(UTC).isoformat(),
                 }
-                await self._post("stock_history", sh)
+                try:
+                    await self._post("stock_history", sh)
+                except Exception as exc:
+                    logger.warning("Skipping stock_history insert for %s: %s", pid, exc)
 
         return created_sale
 
     async def get_pos_sales(self, business_id: str, limit: int = 100) -> list[dict[str, Any]]:
-        orders = await self._get(
-            "pos_orders",
-            {
-                "business_id": f"eq.{business_id}",
-                "select": "*",
-                "order": "created_at.desc",
-                "limit": str(limit),
-            },
-        )
+        # record_pos_sale writes to pos_sales (the table the schema defines). Read the
+        # same table; fall back to the legacy pos_orders table only if it has nothing.
+        params = {
+            "business_id": f"eq.{business_id}",
+            "select": "*",
+            "order": "created_at.desc",
+            "limit": str(limit),
+        }
+        orders = await self._get("pos_sales", params)
+        if not orders:
+            orders = await self._get("pos_orders", params)
         return [
             {
                 **o,

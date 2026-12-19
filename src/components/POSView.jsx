@@ -10,7 +10,7 @@ import {
 import { C, POS_CATEGORIES } from "../data/constants.js";
 import { useAppState } from "../context/AppStateContext.jsx";
 import { invStatus, downloadTextFile, normalizeInventoryItem } from "../utils/helpers.js";
-import { financeCreateLedger, getAccessToken } from "../utils/api.js";
+import { financeCreateLedger, getAccessToken, inventoryList, posAtomicCheckout } from "../utils/api.js";
 import { Card, Btn, Badge } from "./Primitives.jsx";
 import ViewWrap from "./ViewWrap.jsx";
 
@@ -361,15 +361,39 @@ export default function POSView({ showToast, onNavigate, ownerName, businessName
     dispatch({ type: "COMPLETE_POS_SALE", sale: saleRecord });
 
     if (getAccessToken()) {
-      financeCreateLedger({
-        entry_type: "revenue",
-        category: "sales",
-        amount: calculations.grandTotal,
-        contact_name: saleRecord.customer,
-        description: `POS Sale ${invoiceNumber} (${saleRecord.items} items)`,
-        source: "pos",
-        transaction_date: new Date().toISOString().split("T")[0],
-      }).catch(() => {});
+      // Record the sale on the server: saves the sale and its line items, decrements
+      // stock in the database and posts the revenue ledger entry in one call.
+      const isDbId = (id) => typeof id === "string" && /^[0-9a-f-]{32,36}$/i.test(id);
+      posAtomicCheckout({
+        customer_name: saleRecord.customer || "Walk-in Customer",
+        items: saleRecord.items.map((line) => ({
+          product_id: isDbId(line.id) ? line.id : null,
+          item_name: line.name,
+          quantity: Number(line.qty) || 1,
+          unit_price: Number(line.price) || 0,
+        })),
+        subtotal: saleRecord.subtotal,
+        discount: saleRecord.discount || 0,
+        tax: saleRecord.tax || 0,
+        total: saleRecord.total,
+        payment_method: paymentMethod === "card" ? "card" : paymentMethod === "cash" ? "cash" : "raast",
+        invoice_number: invoiceNumber,
+      })
+        .then(() => inventoryList())
+        .then((rows) => { if (Array.isArray(rows)) dispatch({ type: "SET_INVENTORY", items: rows }); })
+        .catch((err) => {
+          // Server couldn't record the sale: keep it on this device and at least post revenue.
+          financeCreateLedger({
+            entry_type: "revenue",
+            category: "sales",
+            amount: calculations.grandTotal,
+            contact_name: saleRecord.customer,
+            description: `POS Sale ${invoiceNumber} (${saleRecord.items.length} items)`,
+            source: "pos",
+            transaction_date: new Date().toISOString().split("T")[0],
+          }).catch(() => {});
+          showToast(`Sale ${invoiceNumber} saved on this device only — the server couldn't record it (${err?.message || "unknown error"}).`);
+        });
     }
 
     playSound("success", soundEnabled);
