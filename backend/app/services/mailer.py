@@ -33,9 +33,13 @@ def _send_smtp_sync(
     to_email: str,
     subject: str,
     body: str,
+    sender: str | None = None,
 ) -> None:
     msg = EmailMessage()
-    msg["From"] = user
+    # Gmail/Outlook log in with the mailbox address, so it doubles as the sender.
+    # Resend/SendGrid/Brevo log in with a token-style username ("resend", "apikey"),
+    # so use the configured SMTP_FROM address instead.
+    msg["From"] = user if "@" in (user or "") else (sender or user)
     msg["To"] = to_email
     msg["Subject"] = subject
     msg.set_content(body)
@@ -84,6 +88,7 @@ async def send_email_message(
             normalized_email,
             subject or "Business Communication",
             body,
+            settings.smtp_from,
         )
         logger.info("SMTP email delivered to %s (subject=%s)", normalized_email, subject)
         return {"sent": True, "status": "sent", "error": None, "provider": "smtp"}
