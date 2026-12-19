@@ -162,22 +162,22 @@ export default function InventoryView({ showToast, role }) {
       dispatch({ type: "IMPORT_INVENTORY_ITEMS", items: rowsToSave });
       return;
     }
-    for (const row of rowsToSave) {
-      if (!row?.name) continue;
-      try {
-        await inventoryCreate({
-          name: String(row.name).trim(),
-          ...(row.sku ? { sku: String(row.sku).trim() } : {}),
-          category: String(row.category || "General").trim() || "General",
-          stock: Math.max(0, Number(row.stock) || 0),
-          threshold: Math.max(1, Number(row.threshold) || 20),
-          price: Math.max(0, Number(row.price) || 0),
-          cost_price: Math.max(0, Number(row.cost_price ?? 0) || 0),
-          supplierName: String(row.supplierName || "Local Supplier").trim() || "Local Supplier",
-        });
-      } catch {
-        // Ignore duplicate/conflict rows
-      }
+    const saveRow = (row) => inventoryCreate({
+      name: String(row.name).trim(),
+      ...(row.sku ? { sku: String(row.sku).trim() } : {}),
+      category: String(row.category || "General").trim() || "General",
+      stock: Math.max(0, Number(row.stock) || 0),
+      threshold: Math.max(1, Number(row.threshold) || 20),
+      price: Math.max(0, Number(row.price) || 0),
+      cost_price: Math.max(0, Number(row.cost_price ?? 0) || 0),
+      supplierName: String(row.supplierName || "Local Supplier").trim() || "Local Supplier",
+    }).catch(() => null); // Ignore duplicate/conflict rows
+    const valid = rowsToSave.filter((row) => row?.name);
+    // Save the first row alone so a shared supplier is created once, then the rest in parallel batches.
+    if (valid.length) await saveRow(valid[0]);
+    const BATCH = 5;
+    for (let i = 1; i < valid.length; i += BATCH) {
+      await Promise.all(valid.slice(i, i + BATCH).map(saveRow));
     }
     const fresh = await inventoryList().catch(() => null);
     if (Array.isArray(fresh)) {
@@ -200,6 +200,7 @@ export default function InventoryView({ showToast, role }) {
     const reader = new FileReader();
     reader.onload = async () => {
       const csvText = String(reader.result || "");
+      showToast(`Importing "${file.name}"… this can take a few seconds.`);
       try {
         const mapped = await agentMapCsv("inventory", csvText);
         if (Array.isArray(mapped?.normalized_rows) && mapped.normalized_rows.length > 0) {
