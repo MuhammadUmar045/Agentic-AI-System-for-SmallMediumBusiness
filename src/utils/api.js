@@ -13,6 +13,23 @@ export function setAccessToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+// FastAPI returns `detail` as a string for HTTPException but as a list of
+// {loc, msg} objects for validation errors (422). Turn either into readable text.
+export function errorDetail(detail) {
+  if (!detail) return "";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((d) => {
+      if (typeof d === "string") return d;
+      const field = Array.isArray(d?.loc) ? d.loc.filter((p) => p !== "body").join(".") : "";
+      const msg = String(d?.msg || "Invalid value").replace(/^Value error,\s*/i, "");
+      return field ? `${field}: ${msg}` : msg;
+    }).join("; ");
+  }
+  if (typeof detail === "object") return detail.msg || detail.message || JSON.stringify(detail);
+  return String(detail);
+}
+
 async function request(path, options = {}) {
   const token = getAccessToken();
   const controller = new AbortController();
@@ -42,11 +59,15 @@ async function request(path, options = {}) {
     const body = await response.json().catch(() => ({}));
     if (response.status === 401) {
       localStorage.removeItem(TOKEN_KEY);
-      const err = new Error(body.detail || "Session expired. Please sign in again.");
+      const err = new Error(errorDetail(body.detail) || "Session expired. Please sign in again.");
       err.status = 401;
       throw err;
     }
-    if (!response.ok) throw new Error(body.detail || "The server could not complete the request.");
+    if (!response.ok) {
+      const err = new Error(errorDetail(body.detail) || "The server could not complete the request.");
+      err.status = response.status;
+      throw err;
+    }
     return body;
   } catch (error) {
     if (error?.name === "AbortError") {
@@ -173,7 +194,7 @@ export const hrUploadPolicyFile = async (file, docName = "") => {
     body: fd,
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.detail || "Failed to upload policy file.");
+  if (!res.ok) throw new Error(errorDetail(body.detail) || "Failed to upload policy file.");
   return body;
 };
 export const hrListPolicies = () => request("/api/hr/policies");

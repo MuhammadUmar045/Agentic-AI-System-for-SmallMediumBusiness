@@ -20,8 +20,8 @@ export default function ReorderSupplierModal({
     suppliers[0] || {
       name: item.supplierName || "Default Supplier",
       contactPerson: "Procurement Desk",
-      email: item.supplierEmail || "orders@supplier.com",
-      phone: item.supplierPhone || "+92 300 0000000",
+      email: item.supplierEmail || "",
+      phone: item.supplierPhone || "",
       leadTime: "24-48 hours",
       paymentTerms: "Net 30 days",
     };
@@ -44,6 +44,10 @@ export default function ReorderSupplierModal({
   const subject = `[Purchase Order] ${qty} units of ${item.name} - Vantage Store`;
 
   const handleSendEmail = () => {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(recipientEmail || "").trim())) {
+      showToast("Enter the supplier's email address before sending.");
+      return;
+    }
     const mailto = `mailto:${recipientEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
     window.open(mailto, "_blank");
     onConfirmReorder(item.id, {

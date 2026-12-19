@@ -160,7 +160,7 @@ export default function InventoryView({ showToast, role }) {
   const persistImportedRows = async (rowsToSave) => {
     if (!getAccessToken()) {
       dispatch({ type: "IMPORT_INVENTORY_ITEMS", items: rowsToSave });
-      return;
+      return { saved: rowsToSave.length, skipped: 0 };
     }
     const saveRow = (row) => inventoryCreate({
       name: String(row.name).trim(),
@@ -171,18 +171,27 @@ export default function InventoryView({ showToast, role }) {
       price: Math.max(0, Number(row.price) || 0),
       cost_price: Math.max(0, Number(row.cost_price ?? 0) || 0),
       supplierName: String(row.supplierName || "Local Supplier").trim() || "Local Supplier",
-    }).catch(() => null); // Ignore duplicate/conflict rows
+    }).then(() => true, () => false); // Duplicate/conflict rows count as skipped
     const valid = rowsToSave.filter((row) => row?.name);
+    let saved = 0;
     // Save the first row alone so a shared supplier is created once, then the rest in parallel batches.
-    if (valid.length) await saveRow(valid[0]);
+    if (valid.length && await saveRow(valid[0])) saved += 1;
     const BATCH = 5;
     for (let i = 1; i < valid.length; i += BATCH) {
-      await Promise.all(valid.slice(i, i + BATCH).map(saveRow));
+      const results = await Promise.all(valid.slice(i, i + BATCH).map(saveRow));
+      saved += results.filter(Boolean).length;
     }
     const fresh = await inventoryList().catch(() => null);
     if (Array.isArray(fresh)) {
       dispatch({ type: "SET_INVENTORY", items: fresh });
     }
+    return { saved, skipped: rowsToSave.length - saved };
+  };
+
+  const importSummary = ({ saved, skipped }) => {
+    const noun = (n) => `${n} product${n === 1 ? "" : "s"}`;
+    if (saved === 0) return `No products imported. ${skipped ? `${noun(skipped)} skipped (already exist or invalid).` : ""}`;
+    return `Imported ${noun(saved)}.${skipped ? ` ${noun(skipped)} skipped (already exist or invalid).` : ""}`;
   };
 
   const handleLoadSampleProducts = async () => {
@@ -190,8 +199,8 @@ export default function InventoryView({ showToast, role }) {
       dispatch({ type: "LOAD_DEMO_DATA" });
       return;
     }
-    await persistImportedRows(INITIAL_INVENTORY);
-    showToast("Sample products saved to your database inventory.");
+    const result = await persistImportedRows(INITIAL_INVENTORY);
+    showToast(result.saved ? `Saved ${result.saved} sample products to your inventory.` : "Sample products are already in your inventory.");
   };
 
   const handleUpload = (e) => {
@@ -204,8 +213,8 @@ export default function InventoryView({ showToast, role }) {
       try {
         const mapped = await agentMapCsv("inventory", csvText);
         if (Array.isArray(mapped?.normalized_rows) && mapped.normalized_rows.length > 0) {
-          await persistImportedRows(mapped.normalized_rows);
-          showToast(`Imported ${mapped.normalized_rows.length} product(s). ${mapped.notes || ""}`);
+          const result = await persistImportedRows(mapped.normalized_rows);
+          showToast(`${importSummary(result)} ${result.saved ? mapped.notes || "" : ""}`.trim());
           return;
         }
       } catch {
@@ -219,9 +228,9 @@ export default function InventoryView({ showToast, role }) {
           showToast("Couldn't detect any products in that file.");
           return;
         }
-        await persistImportedRows(items);
+        const result = await persistImportedRows(items);
         const matched = Object.entries(mapping).map(([field, col]) => `${field}←${col}`).join(", ");
-        showToast(`Imported ${items.length} product${items.length === 1 ? "" : "s"}. Matched: ${matched}`);
+        showToast(`${importSummary(result)}${result.saved ? ` Matched: ${matched}` : ""}`);
       } catch { showToast("Couldn't parse that CSV. Check its headers and quoted fields."); }
     };
     reader.readAsText(file);
@@ -229,9 +238,16 @@ export default function InventoryView({ showToast, role }) {
   };
 
   const exportCsv = () => {
-    const header = "name,sku,stock,threshold,supplier,trend,status";
-    const rows = items.map((i) => `${i.name},${i.sku || ""},${i.stock},${i.threshold},${i.supplierName || ""},${i.trend},${invStatus(i)}`);
-    downloadTextFile("vantage-inventory-export.csv", [header, ...rows].join("\n"));
+    // Quote every field so names with commas or quotes survive, and use headers
+    // the importer recognises so an export can be re-imported as-is.
+    const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const header = ["name", "sku", "category", "stock", "threshold", "price", ...(canViewProfit ? ["cost_price"] : []), "supplier", "trend", "status"];
+    const rows = items.map((i) => [
+      i.name, i.sku || "", i.category || "", i.stock, i.threshold, i.price ?? "",
+      ...(canViewProfit ? [i.cost_price ?? ""] : []),
+      i.supplierName || "", i.trend || "flat", invStatus(i),
+    ].map(cell).join(","));
+    downloadTextFile("vantage-inventory-export.csv", [header.join(","), ...rows].join("\n"));
     showToast("Inventory exported.");
   };
 
@@ -431,12 +447,25 @@ export default function InventoryView({ showToast, role }) {
                           <div style={{ fontWeight: 600, color: C.navy }}>{p.name}</div>
                           <div style={{ fontSize: 11, color: C.inkFaint }}>{p.sku} · {p.category}</div>
                         </td>
-                        <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.purchase_price).toLocaleString()}</td>
+                        {Number(p.purchase_price) > 0 ? (
+                          <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.purchase_price).toLocaleString()}</td>
+                        ) : (
+                          <td style={{ padding: "10px 14px", color: C.inkFaint, fontSize: 12 }}>Not set</td>
+                        )}
                         <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.selling_price).toLocaleString()}</td>
-                        <td style={{ padding: "10px 14px", color: p.profit_per_unit >= 0 ? "#0A7873" : C.coral, fontWeight: 700 }} className="font-mono">
-                          ₨{Number(p.profit_per_unit).toLocaleString()}
-                        </td>
-                        <td style={{ padding: "10px 14px" }} className="font-mono">{p.profit_margin}%</td>
+                        {Number(p.purchase_price) > 0 ? (
+                          <>
+                            <td style={{ padding: "10px 14px", color: p.profit_per_unit >= 0 ? "#0A7873" : C.coral, fontWeight: 700 }} className="font-mono">
+                              ₨{Number(p.profit_per_unit).toLocaleString()}
+                            </td>
+                            <td style={{ padding: "10px 14px" }} className="font-mono">{p.profit_margin}%</td>
+                          </>
+                        ) : (
+                          <>
+                            <td style={{ padding: "10px 14px", color: C.inkFaint }} className="font-mono">—</td>
+                            <td style={{ padding: "10px 14px", color: C.inkFaint }} className="font-mono">—</td>
+                          </>
+                        )}
                         <td style={{ padding: "10px 14px" }} className="font-mono">{p.units_sold}</td>
                         <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.total_revenue).toLocaleString()}</td>
                         <td style={{ padding: "10px 14px" }} className="font-mono">₨{Number(p.total_cost).toLocaleString()}</td>
@@ -505,7 +534,7 @@ export default function InventoryView({ showToast, role }) {
                   </td>
                   <td style={{ padding: "12px 16px" }}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: C.inkSoft }}>{i.supplierName}</div>
-                    <div style={{ fontSize: 11, color: C.inkFaint }}>{i.supplierEmail}</div>
+                    <div style={{ fontSize: 11, color: C.inkFaint }}>{i.supplierEmail || "No contact email"}</div>
                   </td>
                   <td style={{ padding: "12px 16px" }} className="font-mono">₨{Number(i.price || 0).toLocaleString()}</td>
                   {canViewProfit && (() => {
@@ -513,6 +542,15 @@ export default function InventoryView({ showToast, role }) {
                     const sell = Number(i.price || 0);
                     const ppu = sell - cost;
                     const margin = sell > 0 ? ((ppu / sell) * 100).toFixed(1) : "0.0";
+                    if (cost <= 0) {
+                      // No purchase cost recorded: don't present selling price as 100% profit.
+                      return (
+                        <>
+                          <td style={{ padding: "12px 16px", color: C.inkFaint, fontSize: 12 }}>Not set</td>
+                          <td style={{ padding: "12px 16px", color: C.inkFaint }} className="font-mono">—</td>
+                        </>
+                      );
+                    }
                     return (
                       <>
                         <td style={{ padding: "12px 16px" }} className="font-mono">₨{cost.toLocaleString()}</td>

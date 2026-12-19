@@ -18,7 +18,9 @@ const DEFAULT_SUPPLIERS = {
 
 export function normalizeInventoryItem(item) {
   if (!item) return item;
-  const defSup = DEFAULT_SUPPLIERS[item.id];
+  // Demo supplier defaults apply only to seed items that carry no supplier of their own,
+  // never to imported products whose numeric ids happen to collide with seed ids.
+  const defSup = item.supplierName ? null : DEFAULT_SUPPLIERS[item.id];
   return {
     ...item,
     price: typeof item.price === "number" ? item.price : (DEFAULT_PRICES[item.id] || 450),
@@ -26,8 +28,8 @@ export function normalizeInventoryItem(item) {
     category: item.category || DEFAULT_CATEGORIES[item.id] || "General",
     supplierId: item.supplierId || defSup?.id || 1,
     supplierName: item.supplierName || defSup?.name || "Local Supplier",
-    supplierEmail: item.supplierEmail || defSup?.email || "supplier@local.pk",
-    supplierPhone: item.supplierPhone || defSup?.phone || "+92 300 0000000",
+    supplierEmail: item.supplierEmail || defSup?.email || "",
+    supplierPhone: item.supplierPhone || defSup?.phone || "",
   };
 }
 
@@ -87,7 +89,8 @@ const INVENTORY_FIELDS = {
   category: { exact: ["category", "type", "producttype", "department", "group"], words: ["categ", "type", "department"] },
   stock: { exact: ["stock", "quantity", "stockquantity", "qty", "onhand", "availablequantity", "instock", "units", "inventory", "stocklevel"], words: ["stock", "qty", "quant", "onhand", "units"] },
   threshold: { exact: ["threshold", "reorderthreshold", "reorderlevel", "reorderpoint", "minimumstock", "minstock", "safetystock", "minqty"], words: ["reorder", "threshold", "minimum", "safety"] },
-  price: { exact: ["price", "unitprice", "pricepkr", "sellingprice", "saleprice", "retailprice", "mrp", "rate", "cost"], words: ["price", "rate", "mrp", "amount"] },
+  cost_price: { exact: ["costprice", "cost", "purchaseprice", "unitcost", "buyingprice", "costpkr"], words: ["cost", "purchase", "buying"] },
+  price: { exact: ["price", "unitprice", "pricepkr", "sellingprice", "saleprice", "retailprice", "mrp", "rate"], words: ["price", "rate", "mrp", "amount"] },
   supplierName: { exact: ["supplier", "suppliername", "vendor", "vendorname", "distributor"], words: ["supplier", "vendor", "distributor"] },
   trend: { exact: ["trend", "demandtrend"], words: ["trend"] },
 };
@@ -159,6 +162,7 @@ export function mapInventoryCsv(rows) {
       stock,
       threshold: toNum(at(row, "threshold")) ?? Math.max(5, Math.round(stock * 0.3)),
       price: toNum(at(row, "price")) ?? 0,
+      ...(toNum(at(row, "cost_price")) !== null ? { cost_price: toNum(at(row, "cost_price")) } : {}),
       supplierName: at(row, "supplierName") || "Local Supplier",
       trend: ["up", "down", "flat"].includes(trend) ? trend : "flat",
       reordered: false,

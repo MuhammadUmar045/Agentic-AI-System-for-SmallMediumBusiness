@@ -7,6 +7,8 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+import httpx
 from openai import AsyncOpenAI, AuthenticationError, BadRequestError, RateLimitError
 
 from .config import Settings, get_settings
@@ -59,6 +61,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(httpx.TimeoutException)
+@app.exception_handler(httpx.ConnectError)
+async def database_unreachable_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Upstream database (Supabase) timed out or refused the connection. Return a
+    # handled 503 so CORS headers are kept and the client sees a readable message
+    # instead of an opaque 500 that browsers report as a CORS failure.
+    logger.warning("Database unreachable on %s %s: %r", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "The database is temporarily unreachable. Please try again in a moment."},
+    )
 
 # Include Subsystem Routers
 app.include_router(hr_router)
