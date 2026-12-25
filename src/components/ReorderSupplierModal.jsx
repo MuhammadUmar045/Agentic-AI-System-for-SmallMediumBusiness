@@ -4,16 +4,18 @@ import { C } from "../data/constants.js";
 import { Btn, Badge } from "./Primitives.jsx";
 import { openWhatsAppChat } from "../utils/whatsapp.js";
 
-export default function ReorderSupplierModal({
-  open,
+export default function ReorderSupplierModal({ open, item, ...props }) {
+  if (!open || !item) return null;
+  return <ReorderForm key={item.id} item={item} {...props} />;
+}
+
+function ReorderForm({
   item,
   suppliers = [],
   onClose,
   onConfirmReorder,
   showToast,
 }) {
-  if (!open || !item) return null;
-
   const supplier =
     suppliers.find((s) => s.id === item.supplierId) ||
     suppliers.find((s) => s.name === item.supplierName) ||
@@ -85,11 +87,15 @@ export default function ReorderSupplierModal({
     >
       <div
         className="anim-in"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Reorder from supplier"
         style={{
           background: "#FFFFFF",
           borderRadius: 16,
           width: "100%",
           maxWidth: 580,
+          maxHeight: "calc(100dvh - 40px)",
           boxShadow: "0 25px 60px rgba(19, 26, 44, 0.3)",
           display: "flex",
           flexDirection: "column",
@@ -148,7 +154,7 @@ export default function ReorderSupplierModal({
         </div>
 
         {/* Modal Body */}
-        <div style={{ padding: "20px 22px", display: "flex", flexDirection: "column", gap: 16, maxHeight: "75vh", overflowY: "auto" }}>
+        <div style={{ padding: "16px clamp(12px, 4vw, 22px)", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto" }}>
           {/* Item details card */}
           <div
             style={{
@@ -156,6 +162,8 @@ export default function ReorderSupplierModal({
               borderRadius: 12,
               padding: 14,
               display: "flex",
+              flexWrap: "wrap",
+              gap: 12,
               justifyContent: "space-between",
               alignItems: "center",
             }}
@@ -166,12 +174,13 @@ export default function ReorderSupplierModal({
                 Current Stock: <span style={{ fontWeight: 700, color: C.coral }}>{item.stock}</span> · Threshold: <span style={{ fontWeight: 700 }}>{item.threshold}</span> · SKU: {item.sku}
               </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <div style={{ fontSize: 12, color: C.inkSoft, fontWeight: 600 }}>Reorder Qty:</div>
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <div style={{ fontSize: 12, color: C.inkSoft, fontWeight: 600 }}>Quantity</div>
               <div style={{ display: "flex", alignItems: "center", background: "#fff", borderRadius: 8, border: `1px solid ${C.line}` }}>
                 <button
                   type="button"
                   onClick={() => setQty((q) => Math.max(5, q - 5))}
+                  aria-label="Decrease quantity"
                   style={{ border: "none", background: "none", padding: "6px 10px", cursor: "pointer", fontWeight: 700 }}
                 >
                   -
@@ -205,7 +214,7 @@ export default function ReorderSupplierModal({
               Contact: {supplier.contactPerson} · Lead Time: {supplier.leadTime}
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(180px, 100%), 1fr))", gap: 10, marginTop: 10 }}>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 600, color: C.inkFaint, display: "block", marginBottom: 3 }}>
                   Supplier Email
@@ -280,6 +289,10 @@ export default function ReorderSupplierModal({
         <div
           style={{
             padding: "14px 22px",
+            flexWrap: "wrap",
+            overflowY: "auto",
+            flexShrink: 0,
+            maxHeight: "35dvh",
             borderTop: `1px solid ${C.line}`,
             background: "#FAFAFD",
             display: "flex",
@@ -291,7 +304,7 @@ export default function ReorderSupplierModal({
           <Btn variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Btn>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               onClick={handleSendWhatsApp}
               className="vantage-focus"
@@ -312,7 +325,7 @@ export default function ReorderSupplierModal({
               <MessageCircle size={15} /> Send via WhatsApp
             </button>
             <Btn variant="primary" size="sm" onClick={handleSendEmail}>
-              <Mail size={15} /> Send Message to Supplier
+              <Mail size={15} /> Send email
             </Btn>
           </div>
         </div>
