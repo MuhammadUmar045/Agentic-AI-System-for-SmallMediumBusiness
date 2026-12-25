@@ -72,7 +72,7 @@ export const NAV_ITEMS = {
   connectpos: { id: "connectpos", label: "Connect POS", icon: Link2, group: "Account" },
 
   // Platform Admin Group
-  admin: { id: "admin", label: "Registered Businesses", icon: Building2, group: "Platform Admin" },
+  admin: { id: "admin", label: "Admin panel", icon: Building2, group: "Platform Admin" },
 
   // Compatibility aliases
   team: { id: "manage_roles", label: "Manage Roles", icon: ShieldCheck, group: "Account" },

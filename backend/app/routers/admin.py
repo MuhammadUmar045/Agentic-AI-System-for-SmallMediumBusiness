@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..database import get_database
-from ..security import require_role
+from ..config import Settings, get_settings
+from ..security import create_workspace_token, require_role
 
 logger = logging.getLogger("vantage.admin")
 router = APIRouter(prefix="/api/admin", tags=["Platform Admin"])
@@ -101,6 +102,25 @@ async def get_platform_admin_overview(
     }
 
 
+@router.post("/businesses/{business_id}/workspace")
+async def open_workspace(
+    business_id: str,
+    actor: dict = Depends(require_role(["admin"])),
+    db=Depends(get_database),
+    settings: Settings = Depends(get_settings),
+):
+    business = await db.get_business(business_id)
+    if not business:
+        raise HTTPException(status_code=404, detail="Business not found.")
+    if business.get("status") == "suspended":
+        raise HTTPException(status_code=403, detail="Reactivate this business before opening it.")
+    await db.record_audit_log(
+        business_id=business_id, user_id=actor["sub"], action="admin_workspace_opened",
+        entity_type="business", entity_id=business_id, details={"name": business.get("name")},
+    )
+    return {"access_token": create_workspace_token(actor, business_id, settings)}
+
+
 @router.get("/businesses/{business_id}/users")
 async def list_business_users_for_admin(
     business_id: str,
@@ -137,10 +157,8 @@ async def update_business_status(
     if not biz:
         raise HTTPException(status_code=404, detail="Business not found.")
 
-    try:
-        await db.update_business(business_id, {"status": payload.status})
-    except Exception:
-        pass
+    if not await db.update_business(business_id, {"status": payload.status}):
+        raise HTTPException(status_code=502, detail="Unable to update this business.")
 
     sub = await db.get_subscription(business_id)
     if sub:
@@ -201,6 +219,11 @@ async def admin_update_user_status(
     updated = await db.update_user_by_id(user_id, {"status": payload.status})
     if not updated:
         raise HTTPException(status_code=404, detail="User not found.")
+    await db.record_audit_log(
+        business_id=str(updated["business_id"]), user_id=token_payload["sub"],
+        action="admin_user_status_updated", entity_type="user", entity_id=user_id,
+        details={"status": payload.status},
+    )
     return {"ok": True, "user_id": user_id, "status": payload.status}
 
 
@@ -211,9 +234,16 @@ async def admin_update_user_role(
     token_payload: dict[str, Any] = Depends(require_role(["admin"])),
     db=Depends(get_database),
 ) -> dict[str, Any]:
+    if str(token_payload["sub"]) == user_id and payload.role != "admin":
+        raise HTTPException(status_code=400, detail="You cannot remove your own admin access.")
     updated = await db.update_user_by_id(user_id, {"role": payload.role})
     if not updated:
         raise HTTPException(status_code=404, detail="User not found.")
+    await db.record_audit_log(
+        business_id=str(updated["business_id"]), user_id=token_payload["sub"],
+        action="admin_user_role_updated", entity_type="user", entity_id=user_id,
+        details={"role": payload.role},
+    )
     return {"ok": True, "user_id": user_id, "role": payload.role}
 
 

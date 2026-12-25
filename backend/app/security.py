@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
 
 from .config import Settings, get_settings
+from .database import get_database
 
 password_hash = PasswordHash.recommended()
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -47,10 +48,27 @@ def decode_token(token: str, settings: Settings) -> dict[str, Any]:
 async def get_current_token_payload(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     settings: Settings = Depends(get_settings),
+    db=Depends(get_database),
 ) -> dict[str, Any]:
     if credentials is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication is required")
-    return decode_token(credentials.credentials, settings)
+    payload = decode_token(credentials.credentials, settings)
+    if payload.get("role") == "admin" or payload.get("admin_workspace"):
+        actor = await db.get_user_by_id(payload["sub"])
+        if not actor or actor.get("role") != "admin" or actor.get("status") != "active":
+            raise HTTPException(status_code=403, detail="Platform access revoked.")
+        if payload.get("admin_workspace"):
+            business = await db.get_business(payload["business_id"])
+            if not business or business.get("status") == "suspended":
+                raise HTTPException(status_code=403, detail="Workspace unavailable.")
+    return payload
+
+
+def create_workspace_token(actor: dict, business_id: str, settings: Settings) -> str:
+    # Preserve the actor and original session expiry. Never issue a tenant user's identity.
+    claims = {"sub": actor["sub"], "exp": actor["exp"], "business_id": business_id,
+              "role": "owner", "admin_workspace": True}
+    return jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
 async def get_current_user_id(

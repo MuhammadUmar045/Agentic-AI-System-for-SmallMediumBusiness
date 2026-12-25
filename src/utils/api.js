@@ -7,8 +7,12 @@ const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000")
 const TOKEN_KEY = "vantage_access_token";
 const REQUEST_TIMEOUT_MS = 120000;
 
-export function getAccessToken() { return localStorage.getItem(TOKEN_KEY); }
+// Temporary access is local to this tab and ends on reload.
+let workspaceToken = null;
+export function setWorkspaceToken(token) { workspaceToken = token; }
+export function getAccessToken() { return workspaceToken || localStorage.getItem(TOKEN_KEY); }
 export function setAccessToken(token) {
+  workspaceToken = null;
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
 }
@@ -41,7 +45,7 @@ async function request(path, options = {}) {
 
     const body = await response.json().catch(() => ({}));
     if (response.status === 401) {
-      localStorage.removeItem(TOKEN_KEY);
+      if (token === localStorage.getItem(TOKEN_KEY)) localStorage.removeItem(TOKEN_KEY);
       const err = new Error(body.detail || "Session expired. Please sign in again.");
       err.status = 401;
       throw err;
@@ -75,8 +79,10 @@ export const signIn = (form) => request("/auth/login", {
   body: JSON.stringify({ email: form.email, password: form.password }),
 });
 
-export const getWorkspace = () => request("/workspace");
-export const saveWorkspace = (state) => request("/workspace", {
+const workspaceAuth = token => typeof token === "string" ? { headers: { Authorization: `Bearer ${token}` } } : {};
+export const getWorkspace = token => request("/workspace", workspaceAuth(token));
+export const saveWorkspace = (state, token) => request("/workspace", {
+  ...workspaceAuth(token),
   method: "PUT",
   body: JSON.stringify({ state }),
 });
@@ -269,7 +275,7 @@ export const accountPolarVerify = (checkoutId) => request("/api/account/billing/
 });
 
 // ==================== INVENTORY & PROCUREMENT ====================
-export const inventoryList = () => request("/api/inventory/items");
+export const inventoryList = token => request("/api/inventory/items", workspaceAuth(token));
 export const inventoryCreate = (item) => request("/api/inventory/items", {
   method: "POST",
   body: JSON.stringify(item),
@@ -343,6 +349,7 @@ export const posAtomicCheckout = (salePayload) => request("/api/pos/checkout", {
 });
 
 // ==================== PLATFORM ADMIN ====================
+export const adminOpenWorkspace = (id) => request(`/api/admin/businesses/${encodeURIComponent(id)}/workspace`, { method: "POST" });
 export const adminGetOverview = () => request("/api/admin/overview");
 export const adminGetBusinessUsers = (businessId) => request(`/api/admin/businesses/${businessId}/users`);
 export const adminUpdateBusinessStatus = (businessId, statusVal) => request(`/api/admin/businesses/${businessId}/status`, {

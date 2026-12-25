@@ -2,6 +2,22 @@
 
 A React prototype for a COMSATS University Islamabad final-year project (2026).
 
+## Platform admin access
+
+Use a dedicated account you control. Register it normally and verify its email address before granting access. Promotion replaces the account's previous role. Make sure the API uses a private, randomly generated JWT_SECRET before granting platform access.
+
+For an existing Supabase installation, apply [the platform admin migration](backend/supabase_migration_platform_admin.sql) first. It enables the admin role and business suspension and reserves user writes for the backend service role. SQLite needs no migration.
+
+Run the following from the same directory and Python environment used to start the API (normally `backend`). SQLite uses the working directory to locate `vantage.sqlite3`. Replace the example email with your own.
+
+```sh
+python grant_admin.py admin@example.com
+```
+
+Sign out and sign back in. The **Admin panel** opens automatically. Search for a business or user, then choose **Open workspace** for owner-level tools. Workspace access is logged under your admin ID. Changes affect live business data. Use **Back to admin panel** to finish pending saves and leave the workspace. Reloading also ends workspace access and can discard unsaved edits.
+
+Under **Users**, assigning the admin role grants access to every business. Suspended businesses must be reactivated before opening them.
+
 ## Overview
 
 Vantage is an AI-powered operations platform for small businesses. It features four specialist agents:

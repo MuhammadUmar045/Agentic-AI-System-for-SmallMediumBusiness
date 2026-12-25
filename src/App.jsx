@@ -31,7 +31,17 @@ import BusinessSetupView from "./components/account/BusinessSetupView.jsx";
 import ConnectionsView from "./components/account/ConnectionsView.jsx";
 import { Toast } from "./components/Primitives.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
+import { adminOpenWorkspace, setWorkspaceToken } from "./utils/api.js";
 import { getAccessToken, getWorkspace, inventoryList, me, saveWorkspace, setAccessToken, signIn, signUp } from "./utils/api.js";
+
+function initialSection(role) {
+  const allowed = ROLE_NAV[role] || ROLE_NAV.cashier || ["pos"];
+  const query = new URLSearchParams(window.location.search);
+  if (allowed.includes("billing") && query.get("polar_checkout") === "success" && query.get("checkout_id")) {
+    return "billing";
+  }
+  return allowed[0];
+}
 
 function AppShell() {
   const [stage, setStage] = useState("landing"); // landing | auth | app
@@ -47,6 +57,17 @@ function AppShell() {
   const { state, dispatch, derived, activeBusinessId, setActiveBusinessId } = useAppState();
 
   const saveTimerRef = useRef(null);
+  const [adminWorkspace, setAdminWorkspace] = useState(false);
+  const lastSaved = useRef(null);
+  const saving = useRef(Promise.resolve());
+
+  function showPanel(user) {
+    setActiveBusinessId(null);
+    setProfile({ ...user, business: "Platform administration" });
+    setRole("admin");
+    setActive("admin");
+    setStage("app");
+  }
 
   // Restore session on page refresh
   useEffect(() => {
@@ -57,12 +78,12 @@ function AppShell() {
       try {
         const user = await me();
         if (cancelled) return;
+        if (user.role === "admin") return showPanel(user);
         const bizId = String(user.business_id || user.id);
         setActiveBusinessId(bizId);
         setProfile({ business: user.business, owner: user.owner, email: user.email, plan: user.plan, business_id: bizId });
         setRole(user.role);
-        const allowedNav = ROLE_NAV[user.role] || ROLE_NAV.cashier || ["pos"];
-        setActive(allowedNav[0]);
+        setActive(initialSection(user.role));
         const [workspace, liveInv] = await Promise.all([
           getWorkspace().catch(() => ({})),
           inventoryList().catch(() => null),
@@ -105,13 +126,13 @@ function AppShell() {
     const session = await (mode === "signup" ? signUp(form) : signIn(form));
     setAccessToken(session.access_token);
     const user = session.user;
+    if (user.role === "admin") return showPanel(user);
     const bizId = String(user.business_id || user.id);
 
     setActiveBusinessId(bizId);
     setProfile({ business: user.business, owner: user.owner, email: user.email, plan: user.plan, business_id: bizId });
     setRole(user.role);
-    const allowedNav = ROLE_NAV[user.role] || ROLE_NAV.cashier || ["pos"];
-    setActive(allowedNav[0]);
+    setActive(initialSection(user.role));
 
     if (mode === "signup") {
       // Clean, fresh, dedicated store for this new signup
@@ -144,6 +165,8 @@ function AppShell() {
   };
 
   const handleSignOut = useCallback(() => {
+    setAdminWorkspace(false);
+    lastSaved.current = null;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     clearPersisted();
     setAccessToken(null);
@@ -172,6 +195,53 @@ function AppShell() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [stage]);
+
+  async function openBusiness(business) {
+    const original = getAccessToken();
+    const { access_token } = await adminOpenWorkspace(business.id);
+    const [workspace, inventory] = await Promise.all([
+      getWorkspace(access_token), inventoryList(access_token),
+    ]);
+    if (getAccessToken() !== original) return;
+    const data = workspace.state || {};
+    setWorkspaceToken(access_token);
+    setAdminWorkspace(true);
+    setProfile({ ...profile, business: business.name, business_id: business.id, plan: business.plan });
+    setRole("owner");
+    setActive("dashboard");
+    setPaletteOpen(false);
+    dispatch({ type: "HYDRATE", payload: { ...data, inventory } });
+    window.scrollTo(0, 0);
+  }
+
+  // Keep support sessions out of the regular per-business local cache.
+  useEffect(() => {
+    if (!adminWorkspace) return;
+    if (!lastSaved.current) lastSaved.current = state;
+    if (lastSaved.current === state) return;
+    const token = getAccessToken();
+    saveTimerRef.current = setTimeout(() => {
+      saving.current = saving.current.then(async () => {
+        if (!token || getAccessToken() !== token) return;
+        await saveWorkspace(state, token);
+        lastSaved.current = state;
+      }).catch(error => showToast(error.message));
+    }, 800);
+    return () => clearTimeout(saveTimerRef.current);
+  }, [state, adminWorkspace, showToast]);
+
+  async function returnToPanel() {
+    const token = getAccessToken();
+    clearTimeout(saveTimerRef.current);
+    await saving.current;
+    if (!token || getAccessToken() !== token) return;
+    try {
+      if (lastSaved.current !== state) await saveWorkspace(state, token);
+    } catch (error) {
+      if (!window.confirm(`Save failed: ${error.message} Leave without saving?`)) return;
+    }
+    window.location.reload();
+  }
 
   useEffect(() => {
     if (stage !== "app" || !isHydrated || !activeBusinessId || !getAccessToken()) return undefined;
@@ -220,6 +290,10 @@ function AppShell() {
       <Sidebar role={role} active={active} onNavigate={handleNavigate} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen}
         onSignOut={handleSignOut} onOpenPalette={() => setPaletteOpen(true)} pendingCount={derived.pendingRecs.length} />
       <div style={{ flex: 1, minWidth: 0 }}>
+        {adminWorkspace && <div style={{ background: "#15243e", color: "white", padding: "10px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, fontSize: 13 }}>
+          <strong>Admin access · {profile.business}</strong>
+          <button onClick={returnToPanel} style={{ background: "#ffd67a", border: 0, padding: "8px 12px", borderRadius: 8, fontWeight: 700, cursor: "pointer" }}>Back to admin panel</button>
+        </div>}
         <TopBar business={profile.business} role={role} setMobileOpen={setMobileOpen} alerts={alerts} activity={state.activity} />
         {active === "chat" && <ChatPlanner key={chatKey} onNavigate={handleNavigate} ownerName={profile.owner} role={role} />}
         {active === "dashboard" && <DashboardView showToast={showToast} onNavigate={handleNavigate} business={profile.business} role={role} />}
@@ -245,10 +319,10 @@ function AppShell() {
         {active === "connectpos" && <ConnectPOSView showToast={showToast} onNavigate={handleNavigate} />}
         {active === "billing" && <SubscriptionBillingView profile={profile} setProfile={setProfile} showToast={showToast} />}
         {active === "profile" && <ProfileView profile={profile} setProfile={setProfile} showToast={showToast} onNavigate={handleNavigate} role={role} />}
-        {active === "admin" && <AdminView showToast={showToast} />}
+        {active === "admin" && role === "admin" && <AdminView showToast={showToast} adminId={profile.id} onOpenWorkspace={openBusiness} />}
       </div>
       <Toast message={toast} />
-      <OnboardingTour />
+      {role !== "admin" && !adminWorkspace && <OnboardingTour />}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={handleNavigate} role={role} />
     </div>
   );

@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from app.database import SQLiteAdapter
 from app.main import app
+from grant_admin import grant_admin
 
 
 @pytest.fixture
@@ -79,7 +80,7 @@ async def test_platform_admin_sees_all_businesses_and_enforces_rbac(isolated_sql
         )
         assert reg_adm.status_code == 201
         admin_user_id = reg_adm.json()["user"]["id"]
-        await isolated_sqlite_db.update_user_by_id(admin_user_id, {"role": "admin"})
+        await grant_admin(isolated_sqlite_db, "superadmin@vantage.pk")
 
         # Non-admin owner gets 403 on all admin endpoints
         assert (await client.get("/api/admin/overview", headers=owner_a_headers)).status_code == 403
@@ -149,3 +150,30 @@ async def test_platform_admin_sees_all_businesses_and_enforces_rbac(isolated_sql
         logs = await client.get("/api/admin/audit-logs", headers=adm_headers)
         assert logs.status_code == 200
         assert len(logs.json()) >= 2
+
+        path = f"/api/admin/businesses/{biz_b_id}/workspace"
+        assert (await client.post(path, headers=owner_a_headers)).status_code == 403
+        opened = await client.post(path, headers=adm_headers)
+        assert opened.status_code == 200, opened.text
+        scoped = {"Authorization": f"Bearer {opened.json()['access_token']}"}
+        who = (await client.get("/api/auth/me", headers=scoped)).json()
+        assert who["id"] == admin_user_id and who["business_id"] == biz_b_id
+        assert (await client.get("/api/inventory/items", headers=scoped)).status_code == 200
+        assert (await client.get("/api/admin/overview", headers=scoped)).status_code == 403
+        assert (await client.delete(
+            f"/api/v1/team/users/{reg_a.json()['user']['id']}", headers=scoped
+        )).status_code == 404
+        saved = await client.put("/api/workspace", headers=scoped, json={"state": {"marker": "Beta"}})
+        assert saved.status_code == 200, saved.text
+        beta = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
+        assert (await client.get("/api/workspace", headers=beta)).json()["state"]["marker"] == "Beta"
+        assert "marker" not in (await client.get("/api/workspace", headers=owner_a_headers)).json()["state"]
+        logs = (await client.get("/api/admin/audit-logs", headers=adm_headers)).json()
+        assert any(row["action"] == "admin_workspace_opened" and row["user_id"] == admin_user_id for row in logs)
+        await isolated_sqlite_db.update_business(biz_b_id, {"status": "suspended"})
+        assert (await client.post(path, headers=adm_headers)).status_code == 403
+        assert (await client.get("/api/workspace", headers=scoped)).status_code == 403
+        await isolated_sqlite_db.update_business(biz_b_id, {"status": "active"})
+        await isolated_sqlite_db.update_user_by_id(admin_user_id, {"role": "staff"})
+        assert (await client.get("/api/workspace", headers=scoped)).status_code == 403
+        assert (await client.get("/api/admin/overview", headers=adm_headers)).status_code == 403

@@ -1,16 +1,20 @@
 import asyncio
 import os
 import sys
+import tempfile
+from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from app.database import SQLiteAdapter
-from app.security import hash_password, verify_password
+from app.security import hash_password
+from app.main import remove_team_member
 
 
-async def test():
-    test_db = "test_vantage.sqlite3"
-    if os.path.exists(test_db):
-        os.remove(test_db)
+@pytest.mark.anyio
+async def test(tmp_path):
+    test_db = str(tmp_path / "test_vantage.sqlite3")
 
     db = SQLiteAdapter(test_db)
     await db.connect()
@@ -64,10 +68,12 @@ async def test():
     assert ws["state"]["inventory"][0]["stock"] == 40
     print("Workspace verified for business_id:", owner["id"])
 
-    # 6. Delete team member
-    deleted = await db.delete_team_member(cashier["id"], owner["id"])
-    assert deleted is True
+    # 6. The team API deactivates a member and retains their historical records.
+    deleted = await remove_team_member(cashier["id"], owner, db)
+    assert deleted["ok"] is True
+    assert (await db.get_user_by_id(cashier["id"]))["status"] == "suspended"
     remaining = await db.get_team_members(owner["id"])
+    remaining = [m for m in remaining if m["status"] == "active"]
     assert len(remaining) == 1
     assert remaining[0]["role"] == "manager"
     print("Deleted cashier, remaining team count:", len(remaining))
@@ -81,4 +87,5 @@ async def test():
 
 
 if __name__ == "__main__":
-    asyncio.run(test())
+    with tempfile.TemporaryDirectory() as folder:
+        asyncio.run(test(Path(folder)))

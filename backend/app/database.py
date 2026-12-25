@@ -734,8 +734,8 @@ class SupabaseAdapter:
             "business_id": business_id,
             "user_id": user_id,
             "action": action,
-            "target_type": entity_type,
-            "target_id": str(entity_id),
+            "entity_type": entity_type,
+            "entity_id": str(entity_id),
             "channel": channel,
             "details": details or {},
             "created_at": datetime.now(UTC).isoformat(),
@@ -743,6 +743,8 @@ class SupabaseAdapter:
         try:
             await self._post("audit_logs", log_entry)
         except Exception as exc:
+            if action == "admin_workspace_opened":
+                raise
             logger.warning("Skipping audit_logs insert due to error: %s", exc)
         return log_entry
 

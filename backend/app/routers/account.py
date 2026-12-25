@@ -52,7 +52,7 @@ async def get_effective_business_id(payload: dict[str, Any]) -> str:
 
 @router.get("/profile", response_model=UserResponse)
 async def get_profile(
-    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager", "hr_officer", "cashier", "staff"])),
+    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager", "hr_officer", "cashier", "staff", "admin"])),
     db=Depends(get_database),
 ) -> UserResponse:
     user_id = token_payload.get("sub")
@@ -77,7 +77,7 @@ async def get_profile(
 @router.put("/profile", response_model=UserResponse)
 async def update_profile(
     payload: ProfileUpdateRequest,
-    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager", "hr_officer", "cashier", "staff"])),
+    token_payload: dict[str, Any] = Depends(require_role(["owner", "manager", "hr_officer", "cashier", "staff", "admin"])),
     db=Depends(get_database),
 ) -> UserResponse:
     user_id = token_payload.get("sub")
@@ -210,7 +210,7 @@ async def toggle_user_status(
 ) -> dict[str, Any]:
     business_id = await get_effective_business_id(token_payload)
     target = await db.get_user_by_id(member_id)
-    if not target:
+    if not target or str(target.get("business_id")) != business_id or target.get("role") == "admin":
         raise HTTPException(status_code=404, detail="User not found")
 
     # Protection: Cannot suspend/lock last owner
@@ -240,7 +240,7 @@ async def update_user_role(
 ) -> dict[str, Any]:
     business_id = await get_effective_business_id(token_payload)
     target = await db.get_user_by_id(member_id)
-    if not target:
+    if not target or str(target.get("business_id")) != business_id or target.get("role") == "admin":
         raise HTTPException(status_code=404, detail="User not found")
 
     # Protection: Cannot demote the last owner
@@ -391,10 +391,12 @@ async def get_billing_details(
             "POLAR_WEBHOOK_SECRET",
             "POLAR_PRODUCT_ID_PRO",
             "POLAR_PRODUCT_ID_ENTERPRISE",
+            "POLAR_PRODUCT_ID_PRO_ANNUAL",
+            "POLAR_PRODUCT_ID_ENTERPRISE_ANNUAL",
             "FRONTEND_URL",
         ],
         "payment_provider_note": (
-            "Polar.sh live billing is configured."
+            ("Polar sandbox · Test payments only." if config.polar_sandbox else "Polar.sh live billing is configured.")
             if config.polar_configured
             else "Polar.sh requires POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET, and Polar Product IDs in backend environment."
         ),
@@ -411,13 +413,17 @@ PLAN_ALLOWANCE_MAP = {
 }
 
 
-def _polar_product_id_for_plan(plan: str, config: Settings) -> str:
+def _polar_product_id_for_plan(plan: str, config: Settings, cycle: str) -> str:
     p = plan.lower().strip()
     if p == "basic":
         return config.polar_product_id_basic.strip()
     if p in ("pro", "premium"):
+        if cycle == "annual":
+            return config.polar_product_id_pro_annual.strip()
         return config.polar_product_id_pro.strip()
     if p == "enterprise":
+        if cycle == "annual":
+            return config.polar_product_id_enterprise_annual.strip()
         return config.polar_product_id_enterprise.strip()
     return ""
 
@@ -494,13 +500,15 @@ async def create_polar_checkout_session(
             "message": "Switched to Standard plan (500 AI queries/month).",
         }
 
-    product_id = _polar_product_id_for_plan(plan_key, config)
+    if payload.billing_cycle not in ("monthly", "annual"):
+        raise HTTPException(status_code=400, detail="Select monthly or annual billing.")
+    product_id = _polar_product_id_for_plan(plan_key, config, payload.billing_cycle)
     if not config.polar_access_token.strip() or not product_id:
         raise HTTPException(
             status_code=400,
             detail=(
                 "Polar.sh is not configured for this plan. Set POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET, "
-                "POLAR_PRODUCT_ID_PRO, and POLAR_PRODUCT_ID_ENTERPRISE in Render / backend/.env."
+                "and the matching monthly or annual product ID in the backend environment."
             ),
         )
 
@@ -574,7 +582,7 @@ async def verify_polar_checkout(
 
     data = resp.json()
     meta = data.get("metadata") or {}
-    if meta.get("business_id") and str(meta.get("business_id")) != business_id:
+    if str(meta.get("business_id") or "") != business_id:
         raise HTTPException(status_code=403, detail="Checkout session does not belong to this business.")
 
     checkout_status = str(data.get("status") or "").lower()
@@ -630,9 +638,10 @@ async def polar_webhook_handler(
     db=Depends(get_database),
 ) -> dict[str, Any]:
     raw_body = await request.body()
-    if config.polar_webhook_secret.strip():
-        if not _verify_standard_webhook_signature(raw_body, request.headers, config.polar_webhook_secret):
-            raise HTTPException(status_code=403, detail="Invalid Polar webhook signature.")
+    if not config.polar_webhook_secret.strip():
+        raise HTTPException(status_code=503, detail="Polar webhooks are not configured.")
+    if not _verify_standard_webhook_signature(raw_body, request.headers, config.polar_webhook_secret):
+        raise HTTPException(status_code=403, detail="Invalid Polar webhook signature.")
 
     try:
         event = json.loads(raw_body.decode("utf-8"))
@@ -646,6 +655,8 @@ async def polar_webhook_handler(
 
     if not business_id:
         return {"ok": True, "ignored": True, "reason": "No business_id in metadata"}
+    if not await db.get_business(business_id):
+        return {"ok": True, "ignored": True, "reason": "Unknown business"}
 
     plan_key = str(meta.get("target_plan") or "pro").lower().strip()
     new_allowance = PLAN_ALLOWANCE_MAP.get(plan_key, 2500)

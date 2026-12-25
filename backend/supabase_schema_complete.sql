@@ -25,6 +25,7 @@ create extension if not exists "vector"; -- pgvector for HR policy RAG
 create table if not exists public.businesses (
     id uuid primary key default gen_random_uuid(),
     name text not null,
+    status text not null default 'active' check (status in ('active', 'suspended')),
     industry text default 'Retail',
     currency text default 'PKR',
     tax_rate numeric(5, 2) default 0.00,
@@ -57,7 +58,7 @@ create table if not exists public.users (
     email text unique not null,
     phone_number text unique,
     password_hash text not null,
-    role text not null check (role in ('owner', 'manager', 'hr_officer', 'cashier', 'staff')),
+    role text not null check (role in ('owner', 'manager', 'hr_officer', 'cashier', 'staff', 'admin')),
     status text not null default 'active' check (status in ('pending_verification', 'active', 'locked', 'suspended')),
     failed_login_count integer default 0,
     plan text not null default 'standard',
@@ -565,6 +566,7 @@ begin
 end $$;
 
 -- Businesses table: users can read their own business
+revoke insert, update, delete on public.users from anon, authenticated;
 drop policy if exists "businesses_tenant_isolation" on public.businesses;
 create policy "businesses_tenant_isolation" on public.businesses
     for select using (id = public.get_my_business_id());

@@ -20,6 +20,7 @@ export default function Sidebar({
 
   // Group items by category: Operations, Finance, Employees, Account
   const grouped = {
+    "Platform Admin": [],
     Operations: [],
     Finance: [],
     Employees: [],

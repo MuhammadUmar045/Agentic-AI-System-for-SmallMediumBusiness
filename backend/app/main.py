@@ -38,7 +38,7 @@ from .schemas import (
 )
 from .security import (
     create_access_token,
-    get_current_user_id,
+    get_current_token_payload,
     hash_password,
     verify_password,
 )
@@ -95,16 +95,18 @@ def public_user(document: dict, business_name: str | None = None) -> UserRespons
 
 
 async def get_current_user(
-    user_id: str = Depends(get_current_user_id),
+    payload: dict = Depends(get_current_token_payload),
     db=Depends(get_database),
 ) -> dict:
-    user = await db.get_user_by_id(user_id)
+    user = await db.get_user_by_id(payload["sub"])
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User no longer exists")
     if user.get("status") == "locked":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is locked due to failed attempts.")
     if user.get("status") == "suspended":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended. Contact business owner.")
+    if payload.get("admin_workspace"):
+        return {**user, "business_id": payload["business_id"], "business": None, "role": "owner"}
     return user
 
 
@@ -315,11 +317,11 @@ async def remove_team_member(
 
     biz_id = str(current_user.get("business_id") or current_user["id"])
     target = await db.get_user_by_id(member_id)
-    if not target:
+    if not target or str(target.get("business_id")) != biz_id or target.get("role") == "admin":
         raise HTTPException(status_code=404, detail="Team member not found")
 
     # Demote/suspend or soft remove
-    await db.update_user(member_id, {"status": "suspended"})
+    await db.update_user_by_id(member_id, {"status": "suspended"})
     return {"ok": True, "message": "Staff member account deactivated successfully"}
 
 

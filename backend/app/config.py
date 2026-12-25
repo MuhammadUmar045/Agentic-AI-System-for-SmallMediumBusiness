@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     polar_product_id_basic: str = ""
     polar_product_id_pro: str = ""
     polar_product_id_enterprise: str = ""
+    polar_product_id_pro_annual: str = ""
+    polar_product_id_enterprise_annual: str = ""
 
     # WhatsApp Cloud API settings
     whatsapp_verify_token: str = "ai_coo_whatsapp_verify"

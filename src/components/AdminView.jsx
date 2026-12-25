@@ -15,7 +15,7 @@ import {
   adminGetAuditLogs,
 } from "../utils/api.js";
 
-export default function AdminView({ showToast }) {
+export default function AdminView({ showToast, onOpenWorkspace, adminId }) {
   const [overview, setOverview] = useState(null);
   const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -37,10 +37,9 @@ export default function AdminView({ showToast }) {
       ]);
       if (ovRes.status === "fulfilled" && ovRes.value) {
         setOverview(ovRes.value);
-        if (selectedBiz) {
-          const refreshed = (ovRes.value.businesses || []).find((b) => b.id === selectedBiz.id);
-          if (refreshed) setSelectedBiz(refreshed);
-        }
+        setSelectedBiz(prev => prev && ovRes.value.businesses.find(b => b.id === prev.id));
+      } else {
+        throw ovRes.reason;
       }
       if (logRes.status === "fulfilled" && Array.isArray(logRes.value)) {
         setAuditLogs(logRes.value);
@@ -100,6 +99,7 @@ export default function AdminView({ showToast }) {
   };
 
   const handleChangeUserRole = async (u, nextRole) => {
+    if (nextRole === "admin" && !window.confirm(`Give ${u.email} full access to every business?`)) return;
     try {
       await adminUpdateUserRole(u.id, nextRole);
       showToast?.(`Updated role for ${u.full_name || u.email} to ${nextRole}.`);
@@ -125,14 +125,15 @@ export default function AdminView({ showToast }) {
       (b.name || "").toLowerCase().includes(q) ||
       (b.owner_name || "").toLowerCase().includes(q) ||
       (b.owner_email || "").toLowerCase().includes(q) ||
-      (b.industry || "").toLowerCase().includes(q)
+      (b.industry || "").toLowerCase().includes(q) ||
+      b.users?.some(u => [u.email, u.full_name].some(value => value?.toLowerCase().includes(q)))
     );
   });
 
   return (
     <ViewWrap
-      title="Platform Admin — Registered Businesses"
-      subtitle="View all registered SME businesses, manage subscription plans, suspend/activate workspaces, and oversee users & audit logs."
+      title="Admin panel"
+      subtitle="Open a workspace to use its business tools. Changes are live and workspace access is logged."
     >
       {/* KPI Cards */}
       <div className="vantage-grid-4" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14, marginBottom: 18 }}>
@@ -161,7 +162,7 @@ export default function AdminView({ showToast }) {
             <Search size={14} color={C.inkFaint} style={{ position: "absolute", left: 10, top: 10 }} />
             <input
               type="text"
-              placeholder="Search business, owner name, email..."
+              placeholder="Search businesses or users..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               style={{ width: "100%", padding: "8px 12px 8px 32px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13 }}
@@ -205,6 +206,16 @@ export default function AdminView({ showToast }) {
                   <tr key={b.id} style={{ borderTop: `1px solid ${C.line}` }}>
                     <td style={{ padding: "12px 14px" }}>
                       <div style={{ fontWeight: 700, color: C.navy }}>{b.name}</div>
+                      {b.status === "active" && (
+                        <button disabled={busy} onClick={async () => {
+                          setBusy(true);
+                          try { await onOpenWorkspace(b); }
+                          catch (error) { showToast(error.message); }
+                          finally { setBusy(false); }
+                        }} style={{ border: 0, background: "none", color: "#086c65", fontWeight: 700, cursor: "pointer", padding: "5px 0", whiteSpace: "nowrap" }}>
+                          Open workspace →
+                        </button>
+                      )}
                       <div style={{ fontSize: 11, color: C.inkFaint }} className="font-mono">{b.id.slice(0, 8)}...</div>
                     </td>
                     <td style={{ padding: "12px 14px" }}>
@@ -329,7 +340,7 @@ export default function AdminView({ showToast }) {
                         </td>
                         <td style={{ padding: "10px" }}>
                           <select
-                            value={u.role}
+                            disabled={u.id === adminId} value={u.role}
                             onChange={(e) => handleChangeUserRole(u, e.target.value)}
                             style={{ padding: "4px 8px", borderRadius: 6, border: `1px solid ${C.line}`, fontSize: 12, background: "#fff" }}
                           >
@@ -342,7 +353,7 @@ export default function AdminView({ showToast }) {
                           <Badge tone={u.status === "active" ? "ok" : "critical"}>{u.status}</Badge>
                         </td>
                         <td style={{ padding: "10px", textAlign: "right" }}>
-                          <Btn variant="ghost" size="sm" onClick={() => handleToggleUserStatus(u)}>
+                          <Btn variant="ghost" size="sm" disabled={u.id === adminId} onClick={() => handleToggleUserStatus(u)}>
                             {u.status === "active" ? "Suspend" : "Activate"}
                           </Btn>
                         </td>

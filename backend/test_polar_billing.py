@@ -63,7 +63,7 @@ async def test_polar_checkout_verify_and_webhook(isolated_sqlite_db):
         assert "polar_configured" in details.json()
 
         # 2. Unconfigured Polar checkout returns 400 with required env vars
-        unconf_settings = Settings(polar_access_token="", polar_product_id_pro="")
+        unconf_settings = Settings(polar_access_token="", polar_webhook_secret="", polar_product_id_pro="")
         from app.config import get_settings
         app.dependency_overrides[get_settings] = lambda: unconf_settings
         try:
@@ -74,6 +74,8 @@ async def test_polar_checkout_verify_and_webhook(isolated_sqlite_db):
             )
             assert r_unconf.status_code == 400
             assert "POLAR_ACCESS_TOKEN" in r_unconf.json()["detail"]
+            unsigned = await client.post("/api/account/billing/polar/webhook", json={})
+            assert unsigned.status_code == 503
 
             # 3. Configured Polar checkout & verify
             wh_secret_raw = b"super-secret-polar-key-12345"
@@ -82,6 +84,7 @@ async def test_polar_checkout_verify_and_webhook(isolated_sqlite_db):
                 polar_access_token="polar_oat_test",
                 polar_webhook_secret=wh_secret,
                 polar_product_id_pro="prod_pro_123",
+                polar_product_id_pro_annual="prod_pro_annual",
                 polar_product_id_enterprise="prod_ent_456",
                 polar_sandbox=True,
                 frontend_url="https://agentic-ai-system-for-small-medium.vercel.app",
@@ -114,6 +117,7 @@ async def test_polar_checkout_verify_and_webhook(isolated_sqlite_db):
                     headers=headers,
                 )
                 assert co.status_code == 200, co.text
+                assert mock_http.post.call_args.kwargs["json"]["products"] == ["prod_pro_annual"]
                 assert co.json()["checkout_url"] == "https://sandbox.polar.sh/checkout/chk_test_123"
 
                 ver = await client.post(
